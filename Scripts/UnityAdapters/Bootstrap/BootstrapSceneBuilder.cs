@@ -22,6 +22,11 @@ namespace GeoSim.UnityAdapters.Bootstrap
             _config = config ?? throw new ArgumentNullException(nameof(config));
         }
 
+        public Transform VisualRoot
+        {
+            get { return _ownedRoot != null ? _ownedRoot.transform : null; }
+        }
+
         public void Build(Transform bootstrapRoot)
         {
             if (_disposed)

@@ -1,4 +1,5 @@
 using GeoSim.Geography;
+using System.Collections.Generic;
 
 namespace GeoSim.Configuration
 {
@@ -41,6 +42,41 @@ namespace GeoSim.Configuration
                     CreateDirectionalLightIfMissing = true,
                     CreateBootstrapFloor = true,
                     BootstrapFloorSizeMeters = 10000.0
+                },
+                Terrain = new TerrainConfig
+                {
+                    Enabled = true,
+                    Center = new GeoCoordinate(0.0, 0.0, 0.0),
+                    WidthMeters = 32000.0,
+                    DepthMeters = 32000.0,
+                    SamplesEast = 129,
+                    SamplesNorth = 129,
+                    BaseHeightOffsetMeters = 0.0,
+                    Features = new List<TerrainFeatureDefinition>(),
+                    GeneratedFeatureCount = 8,
+                    MinimumFeatureRadiusMeters = 1000.0,
+                    MaximumFeatureRadiusMeters = 12000.0,
+                    MinimumFeatureAmplitudeMeters = -600.0,
+                    MaximumFeatureAmplitudeMeters = 1800.0,
+                    MinimumShapeExponent = 1.0,
+                    MaximumShapeExponent = 2.5,
+                    ColliderEnabled = true,
+                    ColliderLayerName = "GeoSimTerrain",
+                    ContactLayerName = "GeoSimEntityContact",
+                    VisualOnlyLayerName = "GeoSimVisualOnly"
+                },
+                EntityDefaults = new EntityDefaultsConfig
+                {
+                    DefaultLifecycleState = "Active",
+                    Threat = new EntityDisplayConfig { DisplayScale = 0.012 },
+                    Interceptor = new EntityDisplayConfig { DisplayScale = 0.008 },
+                    Facility = new FacilityDefaultsConfig
+                    {
+                        DisplayScale = 0.015,
+                        DefaultHeadingDegrees = 0.0,
+                        DefaultOperational = true
+                    },
+                    MaximumEntities = 4096
                 }
             };
         }

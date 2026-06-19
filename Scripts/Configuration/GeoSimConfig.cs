@@ -24,6 +24,12 @@ namespace GeoSim.Configuration
         /// <summary>Gets or sets minimal bootstrap rendering settings.</summary>
         public RenderingConfig Rendering { get; set; }
 
+        /// <summary>Gets or sets optional terrain generation settings.</summary>
+        public TerrainConfig Terrain { get; set; }
+
+        /// <summary>Gets or sets optional initial entity defaults.</summary>
+        public EntityDefaultsConfig EntityDefaults { get; set; }
+
         /// <summary>
         /// Creates a deep copy of this configuration.
         /// </summary>
@@ -36,7 +42,9 @@ namespace GeoSim.Configuration
                 General = General == null ? null : General.Copy(),
                 Simulation = Simulation == null ? null : Simulation.Copy(),
                 Geography = Geography == null ? null : Geography.Copy(),
-                Rendering = Rendering == null ? null : Rendering.Copy()
+                Rendering = Rendering == null ? null : Rendering.Copy(),
+                Terrain = Terrain == null ? null : Terrain.Copy(),
+                EntityDefaults = EntityDefaults == null ? null : EntityDefaults.Copy()
             };
         }
     }

@@ -389,6 +389,43 @@ namespace GeoSim.Tests.EditMode
         }
 
         [Test]
+        public void WorldOwnsServicesByTypeAndDisposesThemInReverseRegistrationOrder()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            var sink = new MemoryLogSink();
+            var world = new SimulationWorldFactory(sink, new ConfigValidator(defaults)).Create(defaults.CreateDefaults());
+            var disposalOrder = new List<string>();
+            var first = new RecordingWorldService("first", disposalOrder);
+            var second = new AlternateRecordingWorldService("second", disposalOrder);
+
+            world.RegisterService(first);
+            world.RegisterService(second);
+
+            Assert.That(world.TryGetService(out RecordingWorldService retrieved), Is.True);
+            Assert.That(retrieved, Is.SameAs(first));
+            Assert.Throws<InvalidOperationException>(() => world.RegisterService(new RecordingWorldService("duplicate", disposalOrder)));
+            Assert.Throws<InvalidOperationException>(() => world.RegisterService<IWorldServiceContract>(first));
+
+            world.Dispose();
+            world.Dispose();
+
+            Assert.That(disposalOrder, Is.EqualTo(new[] { "second", "first" }));
+            Assert.Throws<InvalidOperationException>(() => world.TryGetService(out RecordingWorldService ignored));
+        }
+
+        [Test]
+        public void WorldRejectsServiceRegistrationAfterStart()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            var world = new SimulationWorldFactory(new MemoryLogSink(), new ConfigValidator(defaults)).Create(defaults.CreateDefaults());
+            world.Start();
+
+            Assert.Throws<InvalidOperationException>(() => world.RegisterService(new RecordingWorldService("late", new List<string>())));
+
+            world.Dispose();
+        }
+
+        [Test]
         public void EventBusDefersPublishedEventsAndSubscriptionChangesToNextBatch()
         {
             var defaults = new GeoSimDefaultConfig();
@@ -610,6 +647,44 @@ namespace GeoSim.Tests.EditMode
             }
 
             public EntityId Id { get; }
+        }
+
+        private interface IWorldServiceContract : IDisposable
+        {
+        }
+
+        private sealed class RecordingWorldService : IDisposable, IWorldServiceContract
+        {
+            private readonly string _name;
+            private readonly IList<string> _disposalOrder;
+
+            public RecordingWorldService(string name, IList<string> disposalOrder)
+            {
+                _name = name;
+                _disposalOrder = disposalOrder;
+            }
+
+            public void Dispose()
+            {
+                _disposalOrder.Add(_name);
+            }
+        }
+
+        private sealed class AlternateRecordingWorldService : IDisposable
+        {
+            private readonly string _name;
+            private readonly IList<string> _disposalOrder;
+
+            public AlternateRecordingWorldService(string name, IList<string> disposalOrder)
+            {
+                _name = name;
+                _disposalOrder = disposalOrder;
+            }
+
+            public void Dispose()
+            {
+                _disposalOrder.Add(_name);
+            }
         }
     }
 }

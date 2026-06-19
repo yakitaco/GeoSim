@@ -45,7 +45,7 @@ namespace GeoSim.Configuration
                 throw new ArgumentException("All configuration sections and the reference origin are required.", nameof(config));
             }
 
-            var builder = new StringBuilder(512);
+            var builder = new StringBuilder(1024);
             builder.Append("{\"schemaVersion\":");
             builder.Append(config.SchemaVersion.ToString(CultureInfo.InvariantCulture));
             builder.Append(",\"general\":{\"masterSeed\":\"");
@@ -80,7 +80,20 @@ namespace GeoSim.Configuration
             builder.Append(config.Rendering.CreateBootstrapFloor ? "true" : "false");
             builder.Append(",\"bootstrapFloorSizeMeters\":");
             AppendNumber(builder, config.Rendering.BootstrapFloorSizeMeters);
-            builder.Append("}}");
+            builder.Append('}');
+            if (config.Terrain != null)
+            {
+                builder.Append(",\"terrain\":");
+                AppendTerrain(builder, config.Terrain);
+            }
+
+            if (config.EntityDefaults != null)
+            {
+                builder.Append(",\"entityDefaults\":");
+                AppendEntityDefaults(builder, config.EntityDefaults);
+            }
+
+            builder.Append('}');
             return builder.ToString();
         }
 
@@ -124,7 +137,223 @@ namespace GeoSim.Configuration
             config.Simulation = ReadSimulation(root, config.Simulation, issues);
             config.Geography = ReadGeography(root, config.Geography, issues);
             config.Rendering = ReadRendering(root, config.Rendering, issues);
+            config.Terrain = ReadTerrain(root, config.Terrain, config.Geography.ReferenceOrigin, issues);
+            config.EntityDefaults = ReadEntityDefaults(root, config.EntityDefaults, issues);
             return new ConfigDecodeResult(config, unknownKeys.AsReadOnly(), issues.AsReadOnly());
+        }
+
+        private static TerrainConfig ReadTerrain(
+            JsonNode root,
+            TerrainConfig defaults,
+            GeoCoordinate referenceOrigin,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("terrain", out section))
+            {
+                TerrainConfig absentDefaults = defaults.Copy();
+                absentDefaults.Center = referenceOrigin;
+                return absentDefaults;
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("terrain", "config.section.invalid", "The terrain section must be an object and was replaced with defaults."));
+                TerrainConfig invalidDefaults = defaults.Copy();
+                invalidDefaults.Center = referenceOrigin;
+                return invalidDefaults;
+            }
+
+            CollectUnknown(section, "terrain", TerrainKeys, null, issues);
+            return new TerrainConfig
+            {
+                Enabled = ReadBoolean(section, "enabled", "terrain.enabled", defaults.Enabled, issues),
+                Center = ReadTerrainCenter(section, referenceOrigin, issues),
+                WidthMeters = ReadDouble(section, "widthMeters", "terrain.widthMeters", defaults.WidthMeters, issues),
+                DepthMeters = ReadDouble(section, "depthMeters", "terrain.depthMeters", defaults.DepthMeters, issues),
+                SamplesEast = ReadInt(section, "samplesEast", "terrain.samplesEast", defaults.SamplesEast, issues),
+                SamplesNorth = ReadInt(section, "samplesNorth", "terrain.samplesNorth", defaults.SamplesNorth, issues),
+                BaseHeightOffsetMeters = ReadDouble(section, "baseHeightOffsetMeters", "terrain.baseHeightOffsetMeters", defaults.BaseHeightOffsetMeters, issues),
+                Features = ReadFeatures(section, defaults.Features, issues),
+                GeneratedFeatureCount = ReadInt(section, "generatedFeatureCount", "terrain.generatedFeatureCount", defaults.GeneratedFeatureCount, issues),
+                MinimumFeatureRadiusMeters = ReadDouble(section, "minimumFeatureRadiusMeters", "terrain.minimumFeatureRadiusMeters", defaults.MinimumFeatureRadiusMeters, issues),
+                MaximumFeatureRadiusMeters = ReadDouble(section, "maximumFeatureRadiusMeters", "terrain.maximumFeatureRadiusMeters", defaults.MaximumFeatureRadiusMeters, issues),
+                MinimumFeatureAmplitudeMeters = ReadDouble(section, "minimumFeatureAmplitudeMeters", "terrain.minimumFeatureAmplitudeMeters", defaults.MinimumFeatureAmplitudeMeters, issues),
+                MaximumFeatureAmplitudeMeters = ReadDouble(section, "maximumFeatureAmplitudeMeters", "terrain.maximumFeatureAmplitudeMeters", defaults.MaximumFeatureAmplitudeMeters, issues),
+                MinimumShapeExponent = ReadDouble(section, "minimumShapeExponent", "terrain.minimumShapeExponent", defaults.MinimumShapeExponent, issues),
+                MaximumShapeExponent = ReadDouble(section, "maximumShapeExponent", "terrain.maximumShapeExponent", defaults.MaximumShapeExponent, issues),
+                ColliderEnabled = ReadBoolean(section, "colliderEnabled", "terrain.colliderEnabled", defaults.ColliderEnabled, issues),
+                ColliderLayerName = ReadString(section, "colliderLayerName", "terrain.colliderLayerName", defaults.ColliderLayerName, issues),
+                ContactLayerName = ReadString(section, "contactLayerName", "terrain.contactLayerName", defaults.ContactLayerName, issues),
+                VisualOnlyLayerName = ReadString(section, "visualOnlyLayerName", "terrain.visualOnlyLayerName", defaults.VisualOnlyLayerName, issues)
+            };
+        }
+
+        private static GeoCoordinate ReadTerrainCenter(
+            JsonNode terrain,
+            GeoCoordinate referenceOrigin,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode center;
+            if (!terrain.ObjectValue.TryGetValue("center", out center))
+            {
+                return referenceOrigin;
+            }
+
+            if (center.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("terrain.center", "config.value.invalidType", "The terrain center was set to the geography reference origin."));
+                return referenceOrigin;
+            }
+
+            CollectUnknown(center, "terrain.center", OriginKeys, null, issues);
+            double latitude = ReadDouble(center, "latitudeDegrees", "terrain.center.latitudeDegrees", referenceOrigin.LatitudeDegrees, issues);
+            double longitude = ReadDouble(center, "longitudeDegrees", "terrain.center.longitudeDegrees", referenceOrigin.LongitudeDegrees, issues);
+            double height = ReadDouble(center, "ellipsoidalHeightMeters", "terrain.center.ellipsoidalHeightMeters", referenceOrigin.EllipsoidalHeightMeters, issues);
+            try
+            {
+                return new GeoCoordinate(latitude, longitude, height);
+            }
+            catch (ArgumentException exception)
+            {
+                issues.Add(Issue("terrain.center", "config.value.outOfRange", exception.Message));
+                return referenceOrigin;
+            }
+        }
+
+        private static List<TerrainFeatureDefinition> ReadFeatures(
+            JsonNode terrain,
+            IList<TerrainFeatureDefinition> defaults,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode array;
+            if (!terrain.ObjectValue.TryGetValue("features", out array))
+            {
+                issues.Add(Issue("terrain.features", "config.value.missing", "The value was replaced with its default."));
+                return CopyFeatures(defaults);
+            }
+
+            if (array.Kind != JsonKind.Array)
+            {
+                issues.Add(Issue("terrain.features", "config.value.invalidType", "The value must be an array and was replaced with its default."));
+                return CopyFeatures(defaults);
+            }
+
+            var features = new List<TerrainFeatureDefinition>();
+            for (int index = 0; index < array.ArrayValue.Count; index++)
+            {
+                JsonNode featureNode = array.ArrayValue[index];
+                string path = "terrain.features[" + index + "]";
+                if (featureNode.Kind != JsonKind.Object)
+                {
+                    issues.Add(Issue(path, "config.value.invalidType", "Each terrain feature must be an object."));
+                    return CopyFeatures(defaults);
+                }
+
+                CollectUnknown(featureNode, path, TerrainFeatureKeys, null, issues);
+                string kindText = ReadString(featureNode, "kind", path + ".kind", string.Empty, issues);
+                TerrainFeatureKind kind;
+                if (!Enum.TryParse(kindText, false, out kind) || !Enum.IsDefined(typeof(TerrainFeatureKind), kind))
+                {
+                    issues.Add(Issue(path + ".kind", "config.value.invalid", "The terrain feature kind is unsupported."));
+                    return CopyFeatures(defaults);
+                }
+
+                features.Add(new TerrainFeatureDefinition
+                {
+                    Kind = kind,
+                    EastMeters = ReadDouble(featureNode, "eastMeters", path + ".eastMeters", 0.0, issues),
+                    NorthMeters = ReadDouble(featureNode, "northMeters", path + ".northMeters", 0.0, issues),
+                    RadiusMeters = ReadDouble(featureNode, "radiusMeters", path + ".radiusMeters", 0.0, issues),
+                    AmplitudeMeters = ReadDouble(featureNode, "amplitudeMeters", path + ".amplitudeMeters", 0.0, issues),
+                    ShapeExponent = ReadDouble(featureNode, "shapeExponent", path + ".shapeExponent", 0.0, issues)
+                });
+            }
+
+            return features;
+        }
+
+        private static List<TerrainFeatureDefinition> CopyFeatures(IList<TerrainFeatureDefinition> features)
+        {
+            var result = new List<TerrainFeatureDefinition>();
+            foreach (TerrainFeatureDefinition feature in features)
+            {
+                result.Add(feature == null ? null : feature.Copy());
+            }
+
+            return result;
+        }
+
+        private static EntityDefaultsConfig ReadEntityDefaults(
+            JsonNode root,
+            EntityDefaultsConfig defaults,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("entityDefaults", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("entityDefaults", "config.section.invalid", "The entity defaults section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "entityDefaults", EntityDefaultsKeys, null, issues);
+            JsonNode threat = ReadNestedSection(section, "threat", "entityDefaults.threat", ThreatDisplayKeys, issues);
+            JsonNode interceptor = ReadNestedSection(section, "interceptor", "entityDefaults.interceptor", ThreatDisplayKeys, issues);
+            JsonNode facility = ReadNestedSection(section, "facility", "entityDefaults.facility", FacilityDefaultsKeys, issues);
+            return new EntityDefaultsConfig
+            {
+                DefaultLifecycleState = ReadString(section, "defaultLifecycleState", "entityDefaults.defaultLifecycleState", defaults.DefaultLifecycleState, issues),
+                Threat = threat == null
+                    ? defaults.Threat.Copy()
+                    : new EntityDisplayConfig
+                    {
+                        DisplayScale = ReadDouble(threat, "displayScale", "entityDefaults.threat.displayScale", defaults.Threat.DisplayScale, issues)
+                    },
+                Interceptor = interceptor == null
+                    ? defaults.Interceptor.Copy()
+                    : new EntityDisplayConfig
+                    {
+                        DisplayScale = ReadDouble(interceptor, "displayScale", "entityDefaults.interceptor.displayScale", defaults.Interceptor.DisplayScale, issues)
+                    },
+                Facility = facility == null
+                    ? defaults.Facility.Copy()
+                    : new FacilityDefaultsConfig
+                    {
+                        DisplayScale = ReadDouble(facility, "displayScale", "entityDefaults.facility.displayScale", defaults.Facility.DisplayScale, issues),
+                        DefaultHeadingDegrees = ReadDouble(facility, "defaultHeadingDegrees", "entityDefaults.facility.defaultHeadingDegrees", defaults.Facility.DefaultHeadingDegrees, issues),
+                        DefaultOperational = ReadBoolean(facility, "defaultOperational", "entityDefaults.facility.defaultOperational", defaults.Facility.DefaultOperational, issues)
+                    },
+                MaximumEntities = ReadInt(section, "maximumEntities", "entityDefaults.maximumEntities", defaults.MaximumEntities, issues)
+            };
+        }
+
+        private static JsonNode ReadNestedSection(
+            JsonNode parent,
+            string key,
+            string path,
+            ISet<string> allowedKeys,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!parent.ObjectValue.TryGetValue(key, out section))
+            {
+                issues.Add(Issue(path, "config.section.missing", "The section was replaced with defaults."));
+                return null;
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue(path, "config.section.invalid", "The section must be an object and was replaced with defaults."));
+                return null;
+            }
+
+            CollectUnknown(section, path, allowedKeys, null, issues);
+            return section;
         }
 
         private static GeneralConfig ReadGeneral(JsonNode root, GeneralConfig defaults, IList<ConfigIssue> issues)
@@ -310,6 +539,23 @@ namespace GeoSim.Configuration
             return value.BooleanValue;
         }
 
+        private static string ReadString(
+            JsonNode section,
+            string key,
+            string path,
+            string defaultValue,
+            IList<ConfigIssue> issues)
+        {
+            string value;
+            if (TryReadString(section, key, out value))
+            {
+                return value;
+            }
+
+            AddMissingOrTypeIssue(section, key, path, key, issues);
+            return defaultValue;
+        }
+
         private static bool TryReadString(JsonNode section, string key, out string value)
         {
             JsonNode node;
@@ -367,6 +613,109 @@ namespace GeoSim.Configuration
             return new ConfigIssue(path, code, ConfigIssueSeverity.Warning, message);
         }
 
+        private static void AppendTerrain(StringBuilder builder, TerrainConfig terrain)
+        {
+            if (terrain.Center == null || terrain.Features == null)
+            {
+                throw new ArgumentException("Terrain center and features are required.", nameof(terrain));
+            }
+
+            builder.Append("{\"enabled\":");
+            builder.Append(terrain.Enabled ? "true" : "false");
+            builder.Append(",\"center\":{\"latitudeDegrees\":");
+            AppendNumber(builder, terrain.Center.LatitudeDegrees);
+            builder.Append(",\"longitudeDegrees\":");
+            AppendNumber(builder, terrain.Center.LongitudeDegrees);
+            builder.Append(",\"ellipsoidalHeightMeters\":");
+            AppendNumber(builder, terrain.Center.EllipsoidalHeightMeters);
+            builder.Append("},\"widthMeters\":");
+            AppendNumber(builder, terrain.WidthMeters);
+            builder.Append(",\"depthMeters\":");
+            AppendNumber(builder, terrain.DepthMeters);
+            builder.Append(",\"samplesEast\":");
+            builder.Append(terrain.SamplesEast.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"samplesNorth\":");
+            builder.Append(terrain.SamplesNorth.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"baseHeightOffsetMeters\":");
+            AppendNumber(builder, terrain.BaseHeightOffsetMeters);
+            builder.Append(",\"features\":[");
+            for (int index = 0; index < terrain.Features.Count; index++)
+            {
+                TerrainFeatureDefinition feature = terrain.Features[index];
+                if (feature == null)
+                {
+                    throw new ArgumentException("Terrain features cannot contain null entries.", nameof(terrain));
+                }
+
+                if (index > 0)
+                {
+                    builder.Append(',');
+                }
+
+                builder.Append("{\"kind\":");
+                AppendJsonString(builder, feature.Kind.ToString());
+                builder.Append(",\"eastMeters\":");
+                AppendNumber(builder, feature.EastMeters);
+                builder.Append(",\"northMeters\":");
+                AppendNumber(builder, feature.NorthMeters);
+                builder.Append(",\"radiusMeters\":");
+                AppendNumber(builder, feature.RadiusMeters);
+                builder.Append(",\"amplitudeMeters\":");
+                AppendNumber(builder, feature.AmplitudeMeters);
+                builder.Append(",\"shapeExponent\":");
+                AppendNumber(builder, feature.ShapeExponent);
+                builder.Append('}');
+            }
+
+            builder.Append("],\"generatedFeatureCount\":");
+            builder.Append(terrain.GeneratedFeatureCount.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"minimumFeatureRadiusMeters\":");
+            AppendNumber(builder, terrain.MinimumFeatureRadiusMeters);
+            builder.Append(",\"maximumFeatureRadiusMeters\":");
+            AppendNumber(builder, terrain.MaximumFeatureRadiusMeters);
+            builder.Append(",\"minimumFeatureAmplitudeMeters\":");
+            AppendNumber(builder, terrain.MinimumFeatureAmplitudeMeters);
+            builder.Append(",\"maximumFeatureAmplitudeMeters\":");
+            AppendNumber(builder, terrain.MaximumFeatureAmplitudeMeters);
+            builder.Append(",\"minimumShapeExponent\":");
+            AppendNumber(builder, terrain.MinimumShapeExponent);
+            builder.Append(",\"maximumShapeExponent\":");
+            AppendNumber(builder, terrain.MaximumShapeExponent);
+            builder.Append(",\"colliderEnabled\":");
+            builder.Append(terrain.ColliderEnabled ? "true" : "false");
+            builder.Append(",\"colliderLayerName\":");
+            AppendJsonString(builder, terrain.ColliderLayerName);
+            builder.Append(",\"contactLayerName\":");
+            AppendJsonString(builder, terrain.ContactLayerName);
+            builder.Append(",\"visualOnlyLayerName\":");
+            AppendJsonString(builder, terrain.VisualOnlyLayerName);
+            builder.Append('}');
+        }
+
+        private static void AppendEntityDefaults(StringBuilder builder, EntityDefaultsConfig config)
+        {
+            if (config.Threat == null || config.Interceptor == null || config.Facility == null)
+            {
+                throw new ArgumentException("Entity defaults subsections are required.", nameof(config));
+            }
+
+            builder.Append("{\"defaultLifecycleState\":");
+            AppendJsonString(builder, config.DefaultLifecycleState);
+            builder.Append(",\"threat\":{\"displayScale\":");
+            AppendNumber(builder, config.Threat.DisplayScale);
+            builder.Append("},\"interceptor\":{\"displayScale\":");
+            AppendNumber(builder, config.Interceptor.DisplayScale);
+            builder.Append("},\"facility\":{\"displayScale\":");
+            AppendNumber(builder, config.Facility.DisplayScale);
+            builder.Append(",\"defaultHeadingDegrees\":");
+            AppendNumber(builder, config.Facility.DefaultHeadingDegrees);
+            builder.Append(",\"defaultOperational\":");
+            builder.Append(config.Facility.DefaultOperational ? "true" : "false");
+            builder.Append("},\"maximumEntities\":");
+            builder.Append(config.MaximumEntities.ToString(CultureInfo.InvariantCulture));
+            builder.Append('}');
+        }
+
         private static void AppendNumber(StringBuilder builder, double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value))
@@ -416,7 +765,7 @@ namespace GeoSim.Configuration
 
         private static readonly HashSet<string> RootKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "general", "simulation", "geography", "rendering"
+            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults"
         };
         private static readonly HashSet<string> GeneralKeys = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -437,6 +786,29 @@ namespace GeoSim.Configuration
         private static readonly HashSet<string> RenderingKeys = new HashSet<string>(StringComparer.Ordinal)
         {
             "metersPerUnityUnit", "createCameraIfMissing", "createDirectionalLightIfMissing", "createBootstrapFloor", "bootstrapFloorSizeMeters"
+        };
+        private static readonly HashSet<string> TerrainKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "enabled", "center", "widthMeters", "depthMeters", "samplesEast", "samplesNorth", "baseHeightOffsetMeters",
+            "features", "generatedFeatureCount", "minimumFeatureRadiusMeters", "maximumFeatureRadiusMeters",
+            "minimumFeatureAmplitudeMeters", "maximumFeatureAmplitudeMeters", "minimumShapeExponent", "maximumShapeExponent",
+            "colliderEnabled", "colliderLayerName", "contactLayerName", "visualOnlyLayerName"
+        };
+        private static readonly HashSet<string> TerrainFeatureKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "kind", "eastMeters", "northMeters", "radiusMeters", "amplitudeMeters", "shapeExponent"
+        };
+        private static readonly HashSet<string> EntityDefaultsKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "defaultLifecycleState", "threat", "interceptor", "facility", "maximumEntities"
+        };
+        private static readonly HashSet<string> ThreatDisplayKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "displayScale"
+        };
+        private static readonly HashSet<string> FacilityDefaultsKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "displayScale", "defaultHeadingDegrees", "defaultOperational"
         };
 
         internal sealed class ConfigDecodeResult
@@ -467,6 +839,7 @@ namespace GeoSim.Configuration
         {
             public JsonKind Kind { get; private set; }
             public Dictionary<string, JsonNode> ObjectValue { get; private set; }
+            public List<JsonNode> ArrayValue { get; private set; }
             public string ScalarValue { get; private set; }
             public bool BooleanValue { get; private set; }
 
@@ -475,9 +848,9 @@ namespace GeoSim.Configuration
                 return new JsonNode { Kind = JsonKind.Object, ObjectValue = value };
             }
 
-            public static JsonNode Array()
+            public static JsonNode Array(List<JsonNode> value)
             {
-                return new JsonNode { Kind = JsonKind.Array };
+                return new JsonNode { Kind = JsonKind.Array, ArrayValue = value };
             }
 
             public static JsonNode Scalar(JsonKind kind, string value, bool booleanValue = false)
@@ -569,19 +942,20 @@ namespace GeoSim.Configuration
             {
                 _position++;
                 SkipWhitespace();
+                var values = new List<JsonNode>();
                 if (TryConsume(']'))
                 {
-                    return JsonNode.Array();
+                    return JsonNode.Array(values);
                 }
 
                 while (true)
                 {
                     SkipWhitespace();
-                    ParseValue(depth);
+                    values.Add(ParseValue(depth));
                     SkipWhitespace();
                     if (TryConsume(']'))
                     {
-                        return JsonNode.Array();
+                        return JsonNode.Array(values);
                     }
 
                     Expect(',');

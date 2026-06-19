@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using GeoSim.Configuration;
 
 namespace GeoSim.Core
@@ -8,6 +9,8 @@ namespace GeoSim.Core
     /// </summary>
     public sealed class SimulationWorld : IDisposable
     {
+        private readonly Dictionary<Type, IDisposable> _ownedServices = new Dictionary<Type, IDisposable>();
+        private readonly List<IDisposable> _serviceDisposalOrder = new List<IDisposable>();
         private SimulationWorldState _state;
 
         internal SimulationWorld(
@@ -73,6 +76,65 @@ namespace GeoSim.Core
 
         /// <summary>Gets the read-only service context for tick systems.</summary>
         public SimulationContext Context { get; }
+
+        /// <summary>
+        /// Registers a disposable service owned by this world before simulation starts.
+        /// </summary>
+        /// <typeparam name="TService">The service type used for lookup.</typeparam>
+        /// <param name="service">The service whose lifetime transfers to this world.</param>
+        /// <exception cref="ArgumentNullException">The service is null.</exception>
+        /// <exception cref="InvalidOperationException">The world has started or the service type is already registered.</exception>
+        public void RegisterService<TService>(TService service)
+            where TService : class, IDisposable
+        {
+            EnsureNotDisposed();
+            if (_state != SimulationWorldState.Ready)
+            {
+                throw new InvalidOperationException("World services can only be registered before the world starts.");
+            }
+
+            if (service == null)
+            {
+                throw new ArgumentNullException(nameof(service));
+            }
+
+            Type serviceType = typeof(TService);
+            if (_ownedServices.ContainsKey(serviceType))
+            {
+                throw new InvalidOperationException("A service of this type is already registered.");
+            }
+
+            foreach (IDisposable ownedService in _serviceDisposalOrder)
+            {
+                if (ReferenceEquals(ownedService, service))
+                {
+                    throw new InvalidOperationException("The same service instance cannot be registered more than once.");
+                }
+            }
+
+            _ownedServices.Add(serviceType, service);
+            _serviceDisposalOrder.Add(service);
+        }
+
+        /// <summary>Attempts to retrieve a service registered under the requested type.</summary>
+        /// <typeparam name="TService">The service type used during registration.</typeparam>
+        /// <param name="service">The service when found; otherwise null.</param>
+        /// <returns>True when a service of the requested type is registered.</returns>
+        /// <exception cref="InvalidOperationException">The world has been disposed.</exception>
+        public bool TryGetService<TService>(out TService service)
+            where TService : class
+        {
+            EnsureNotDisposed();
+            IDisposable registeredService;
+            if (_ownedServices.TryGetValue(typeof(TService), out registeredService))
+            {
+                service = (TService)registeredService;
+                return true;
+            }
+
+            service = null;
+            return false;
+        }
 
         /// <summary>Starts fixed-tick processing after world construction.</summary>
         public void Start()
@@ -158,9 +220,40 @@ namespace GeoSim.Core
             }
 
             Loop.Stop();
+            var serviceDisposalFailures = new List<Exception>();
+            for (int index = _serviceDisposalOrder.Count - 1; index >= 0; index--)
+            {
+                try
+                {
+                    _serviceDisposalOrder[index].Dispose();
+                }
+                catch (Exception exception)
+                {
+                    serviceDisposalFailures.Add(exception);
+                }
+            }
+
+            _serviceDisposalOrder.Clear();
+            _ownedServices.Clear();
             EventBus.Clear();
             EntityRegistry.Clear();
             _state = SimulationWorldState.Disposed;
+
+            foreach (Exception exception in serviceDisposalFailures)
+            {
+                Logger.Log(
+                    SimulationLogLevel.Error,
+                    SimulationLogCategory.InitializationError,
+                    nameof(SimulationWorld),
+                    "world.service.dispose.failed",
+                    "A world-owned service failed to dispose; cleanup continued.",
+                    exception: exception);
+            }
+
+            if (serviceDisposalFailures.Count > 0)
+            {
+                throw new AggregateException("One or more world-owned services failed to dispose.", serviceDisposalFailures);
+            }
         }
 
         internal void Fault(Exception exception)

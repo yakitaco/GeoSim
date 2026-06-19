@@ -1,6 +1,8 @@
 using System;
 using GeoSim.Configuration;
 using GeoSim.Core;
+using GeoSim.Domain.Entities;
+using GeoSim.Environment;
 using GeoSim.Geography;
 using GeoSim.UnityAdapters.Configuration;
 using GeoSim.UnityAdapters.Rendering;
@@ -17,6 +19,11 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
         private SimulationWorld _world;
         private BootstrapSceneBuilder _sceneBuilder;
+        private TerrainService _terrainService;
+        private EntityFactory _entityFactory;
+        private TerrainVisualAdapter _terrainVisualAdapter;
+        private EntityVisualAdapter _entityVisualAdapter;
+        private SubscriptionToken _entityLifecycleSubscription;
         private bool _initializationAttempted;
 
         /// <summary>Gets the currently active bootstrap, if one has initialized.</summary>
@@ -123,8 +130,41 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 RenderCoordinateAdapter = new RenderCoordinateAdapter(
                     GeoReference,
                     loadResult.Config.Rendering.MetersPerUnityUnit);
-                _sceneBuilder = new BootstrapSceneBuilder(_world.Logger, loadResult.Config.Rendering);
+                _terrainService = new TerrainService(_world, new GeodesicCalculator());
+                _entityFactory = new EntityFactory(_world, loadResult.Config);
+                RenderingConfig rendering = CreateRuntimeRenderingConfig(
+                    loadResult.Config.Rendering,
+                    loadResult.Config.Terrain.Enabled);
+                _sceneBuilder = new BootstrapSceneBuilder(_world.Logger, rendering);
                 _sceneBuilder.Build(transform);
+                TerrainConfig terrain = loadResult.Config.Terrain;
+                _entityVisualAdapter = new EntityVisualAdapter(
+                    RenderCoordinateAdapter,
+                    _sceneBuilder.VisualRoot,
+                    _world.Logger,
+                    terrain.ContactLayerName,
+                    terrain.VisualOnlyLayerName);
+                _entityLifecycleSubscription = _world.EventBus.Subscribe<EntityLifecycleChangedEvent>(OnEntityLifecycleChanged);
+                if (terrain.Enabled)
+                {
+                    TerrainBuildResult terrainBuild = _terrainService.BuildInitial(terrain);
+                    if (!terrainBuild.Succeeded)
+                    {
+                        throw new InvalidOperationException("Terrain generation failed with status " + terrainBuild.Status + ".");
+                    }
+
+                    _terrainVisualAdapter = new TerrainVisualAdapter(_world.Logger);
+                    string colliderLayer = terrain.ColliderEnabled ? terrain.ColliderLayerName : null;
+                    if (!_terrainVisualAdapter.Create(
+                        terrainBuild.Field,
+                        RenderCoordinateAdapter,
+                        _sceneBuilder.VisualRoot,
+                        colliderLayer))
+                    {
+                        throw new InvalidOperationException("Terrain visual creation failed.");
+                    }
+                }
+
                 _world.Start();
             }
             catch (Exception exception)
@@ -167,10 +207,22 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
         private void DisposeOwnedServices()
         {
-            if (_world != null)
+            if (_entityLifecycleSubscription != null)
             {
-                _world.Dispose();
-                _world = null;
+                _entityLifecycleSubscription.Dispose();
+                _entityLifecycleSubscription = null;
+            }
+
+            if (_entityVisualAdapter != null)
+            {
+                _entityVisualAdapter.Dispose();
+                _entityVisualAdapter = null;
+            }
+
+            if (_terrainVisualAdapter != null)
+            {
+                _terrainVisualAdapter.Dispose();
+                _terrainVisualAdapter = null;
             }
 
             if (_sceneBuilder != null)
@@ -179,8 +231,52 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 _sceneBuilder = null;
             }
 
+            if (_world != null)
+            {
+                _world.Dispose();
+                _world = null;
+            }
+
+            _entityFactory = null;
+            _terrainService = null;
             GeoReference = null;
             RenderCoordinateAdapter = null;
+        }
+
+        private void OnEntityLifecycleChanged(EntityLifecycleChangedEvent lifecycleEvent)
+        {
+            if (_entityVisualAdapter == null)
+            {
+                return;
+            }
+
+            if (lifecycleEvent.State == EntityLifecycleState.Removed)
+            {
+                _entityVisualAdapter.Destroy(lifecycleEvent.EntityId);
+                return;
+            }
+
+            IEntityIdentity identity;
+            if (_world.EntityRegistry.TryGet(lifecycleEvent.EntityId, out identity))
+            {
+                SimEntity entity = identity as SimEntity;
+                if (entity != null && !_entityVisualAdapter.Synchronize(entity))
+                {
+                    _entityVisualAdapter.Create(entity);
+                }
+            }
+        }
+
+        private static RenderingConfig CreateRuntimeRenderingConfig(RenderingConfig source, bool terrainEnabled)
+        {
+            return new RenderingConfig
+            {
+                MetersPerUnityUnit = source.MetersPerUnityUnit,
+                CreateCameraIfMissing = source.CreateCameraIfMissing,
+                CreateDirectionalLightIfMissing = source.CreateDirectionalLightIfMissing,
+                CreateBootstrapFloor = !terrainEnabled && source.CreateBootstrapFloor,
+                BootstrapFloorSizeMeters = source.BootstrapFloorSizeMeters
+            };
         }
     }
 }

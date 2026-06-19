@@ -83,7 +83,243 @@ namespace GeoSim.Configuration
             }
 
             ValidateRendering(normalized.Rendering, defaults.Rendering, issues, ref isValid);
+            if (normalized.Terrain == null)
+            {
+                normalized.Terrain = CreateTerrainDefaults(defaults, normalized.Geography.ReferenceOrigin);
+            }
+
+            ValidateTerrain(normalized, defaults, issues, ref isValid);
+            if (normalized.EntityDefaults == null)
+            {
+                normalized.EntityDefaults = defaults.EntityDefaults.Copy();
+            }
+
+            EntityDefaultsConfig entityDefaults = normalized.EntityDefaults;
+            ValidateEntityDefaults(ref entityDefaults, defaults.EntityDefaults, issues, ref isValid);
+            normalized.EntityDefaults = entityDefaults;
             return new ConfigValidationResult(normalized, isValid, issues);
+        }
+
+        private static void ValidateTerrain(
+            GeoSimConfig config,
+            GeoSimConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            TerrainConfig terrain = config.Terrain;
+            bool sectionIsValid = true;
+            if (terrain.Center == null)
+            {
+                AddWarning(issues, "terrain.center", "config.value.missing", "The terrain center was set to the geography reference origin.");
+                terrain.Center = config.Geography.ReferenceOrigin;
+                sectionIsValid = false;
+            }
+            else if (!IsInRange(terrain.Center.EllipsoidalHeightMeters, -500.0, 9000.0))
+            {
+                AddWarning(issues, "terrain.center.ellipsoidalHeightMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.WidthMeters, 1000.0, 64000.0))
+            {
+                AddWarning(issues, "terrain.widthMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.DepthMeters, 1000.0, 64000.0))
+            {
+                AddWarning(issues, "terrain.depthMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsValidSampleCount(terrain.SamplesEast))
+            {
+                AddWarning(issues, "terrain.samplesEast", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsValidSampleCount(terrain.SamplesNorth))
+            {
+                AddWarning(issues, "terrain.samplesNorth", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.BaseHeightOffsetMeters, -500.0, 9000.0))
+            {
+                AddWarning(issues, "terrain.baseHeightOffsetMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (terrain.Features == null || terrain.Features.Count > 64)
+            {
+                AddWarning(issues, "terrain.features", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+            else
+            {
+                for (int index = 0; index < terrain.Features.Count; index++)
+                {
+                    if (!IsValidFeature(terrain.Features[index], terrain))
+                    {
+                        AddWarning(issues, "terrain.features[" + index + "]", "config.value.invalid", "The terrain settings were replaced with defaults.");
+                        sectionIsValid = false;
+                        break;
+                    }
+                }
+            }
+
+            if (terrain.GeneratedFeatureCount < 0 || terrain.GeneratedFeatureCount > 64
+                || terrain.Features != null && terrain.Features.Count > 0 && terrain.GeneratedFeatureCount != 0)
+            {
+                AddWarning(issues, "terrain.generatedFeatureCount", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            double maximumRadius = Math.Min(terrain.WidthMeters, terrain.DepthMeters);
+            if (!IsInRange(terrain.MinimumFeatureRadiusMeters, 100.0, maximumRadius))
+            {
+                AddWarning(issues, "terrain.minimumFeatureRadiusMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.MaximumFeatureRadiusMeters, terrain.MinimumFeatureRadiusMeters, maximumRadius))
+            {
+                AddWarning(issues, "terrain.maximumFeatureRadiusMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.MinimumFeatureAmplitudeMeters, -1500.0, 0.0))
+            {
+                AddWarning(issues, "terrain.minimumFeatureAmplitudeMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.MaximumFeatureAmplitudeMeters, 0.0, 3000.0))
+            {
+                AddWarning(issues, "terrain.maximumFeatureAmplitudeMeters", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.MinimumShapeExponent, 1.0, 3.0))
+            {
+                AddWarning(issues, "terrain.minimumShapeExponent", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!IsInRange(terrain.MaximumShapeExponent, terrain.MinimumShapeExponent, 3.0))
+            {
+                AddWarning(issues, "terrain.maximumShapeExponent", "config.value.outOfRange", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (string.IsNullOrWhiteSpace(terrain.ColliderLayerName)
+                || string.IsNullOrWhiteSpace(terrain.ContactLayerName)
+                || string.IsNullOrWhiteSpace(terrain.VisualOnlyLayerName))
+            {
+                AddWarning(issues, "terrain.layers", "config.value.invalid", "The terrain settings were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (!sectionIsValid)
+            {
+                config.Terrain = CreateTerrainDefaults(defaults, config.Geography.ReferenceOrigin);
+                isValid = false;
+            }
+        }
+
+        private static void ValidateEntityDefaults(
+            ref EntityDefaultsConfig config,
+            EntityDefaultsConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            bool sectionIsValid = true;
+            if (!string.Equals(config.DefaultLifecycleState, "Active", StringComparison.Ordinal)
+                && !string.Equals(config.DefaultLifecycleState, "Disabled", StringComparison.Ordinal))
+            {
+                AddWarning(issues, "entityDefaults.defaultLifecycleState", "config.value.invalid", "Entity defaults were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (config.Threat == null || !IsInRange(config.Threat.DisplayScale, double.Epsilon, 0.1))
+            {
+                AddWarning(issues, "entityDefaults.threat.displayScale", "config.value.outOfRange", "Entity defaults were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (config.Interceptor == null || !IsInRange(config.Interceptor.DisplayScale, double.Epsilon, 0.1))
+            {
+                AddWarning(issues, "entityDefaults.interceptor.displayScale", "config.value.outOfRange", "Entity defaults were replaced with defaults.");
+                sectionIsValid = false;
+            }
+
+            if (config.Facility == null
+                || !IsInRange(config.Facility.DisplayScale, double.Epsilon, 0.1)
+                || !IsFinite(config.Facility.DefaultHeadingDegrees)
+                || config.MaximumEntities < 1
+                || config.MaximumEntities > 16384)
+            {
+                AddWarning(issues, "entityDefaults.facility", "config.value.outOfRange", "Entity defaults were replaced with defaults.");
+                sectionIsValid = false;
+            }
+            else
+            {
+                config.Facility.DefaultHeadingDegrees = GeoMath.NormalizeBearingDegrees(config.Facility.DefaultHeadingDegrees);
+            }
+
+            if (!sectionIsValid)
+            {
+                config = defaults.Copy();
+                isValid = false;
+            }
+        }
+
+        private static bool IsValidFeature(TerrainFeatureDefinition feature, TerrainConfig terrain)
+        {
+            if (feature == null
+                || !Enum.IsDefined(typeof(TerrainFeatureKind), feature.Kind)
+                || !IsInRange(feature.EastMeters, -terrain.WidthMeters * 0.5, terrain.WidthMeters * 0.5)
+                || !IsInRange(feature.NorthMeters, -terrain.DepthMeters * 0.5, terrain.DepthMeters * 0.5)
+                || !IsInRange(feature.RadiusMeters, double.Epsilon, Math.Min(terrain.WidthMeters, terrain.DepthMeters))
+                || !IsInRange(feature.ShapeExponent, 1.0, 3.0))
+            {
+                return false;
+            }
+
+            switch (feature.Kind)
+            {
+                case TerrainFeatureKind.Mountain:
+                    return IsInRange(feature.AmplitudeMeters, 0.0, 3000.0);
+                case TerrainFeatureKind.Valley:
+                    return IsInRange(feature.AmplitudeMeters, -1500.0, 0.0);
+                case TerrainFeatureKind.Rolling:
+                    return IsInRange(feature.AmplitudeMeters, -250.0, 250.0);
+                default:
+                    return false;
+            }
+        }
+
+        private static TerrainConfig CreateTerrainDefaults(GeoSimConfig defaults, GeoCoordinate referenceOrigin)
+        {
+            TerrainConfig terrain = defaults.Terrain.Copy();
+            terrain.Center = referenceOrigin;
+            return terrain;
+        }
+
+        private static bool IsValidSampleCount(int value)
+        {
+            if (value < 17 || value > 257)
+            {
+                return false;
+            }
+
+            int intervals = value - 1;
+            return (intervals & (intervals - 1)) == 0;
+        }
+
+        private static bool IsInRange(double value, double minimum, double maximum)
+        {
+            return IsFinite(value) && value >= minimum && value <= maximum;
         }
 
         private static void ValidateSimulation(
