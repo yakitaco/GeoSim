@@ -12,10 +12,25 @@ namespace GeoSim.Domain.Entities
         /// <param name="kind">Entity kind.</param>
         /// <param name="displayKey">Stable presentation key.</param>
         protected EntityDefinition(EntityDefinitionId definitionId, EntityKind kind, string displayKey)
+            : this(definitionId, kind, displayKey, displayKey)
+        {
+        }
+
+        /// <summary>Initializes an entity definition with an authored name and presentation key.</summary>
+        /// <param name="definitionId">Reusable definition identifier.</param>
+        /// <param name="kind">Entity kind.</param>
+        /// <param name="displayName">Human-readable authored name.</param>
+        /// <param name="displayKey">Stable presentation key.</param>
+        protected EntityDefinition(EntityDefinitionId definitionId, EntityKind kind, string displayName, string displayKey)
         {
             if (!definitionId.IsValid)
             {
                 throw new ArgumentOutOfRangeException(nameof(definitionId));
+            }
+
+            if (string.IsNullOrWhiteSpace(displayName))
+            {
+                throw new ArgumentException("A display name is required.", nameof(displayName));
             }
 
             if (string.IsNullOrWhiteSpace(displayKey))
@@ -25,6 +40,7 @@ namespace GeoSim.Domain.Entities
 
             DefinitionId = definitionId;
             Kind = kind;
+            DisplayName = displayName;
             DisplayKey = displayKey;
         }
 
@@ -32,13 +48,16 @@ namespace GeoSim.Domain.Entities
         public EntityDefinitionId DefinitionId { get; }
         /// <summary>Gets the entity category.</summary>
         public EntityKind Kind { get; }
+        /// <summary>Gets the authored display name.</summary>
+        public string DisplayName { get; }
         /// <summary>Gets the stable presentation key.</summary>
         public string DisplayKey { get; }
         internal abstract SimEntity Create(
             EntityId id,
             GeoSim.Geography.GeoCoordinate position,
             double displayScale,
-            EntityDefaultsConfig defaults);
+            EntityDefaultsConfig defaults,
+            EntityCreationContext context);
     }
 
     /// <summary>Defines initial data for one fictional threat entity.</summary>
@@ -59,6 +78,22 @@ namespace GeoSim.Domain.Entities
             ThreatKind = kind;
         }
 
+        /// <summary>Initializes a threat definition with an authored name.</summary>
+        /// <param name="definitionId">Reusable definition identifier.</param>
+        /// <param name="kind">Supported threat category.</param>
+        /// <param name="displayName">Human-readable authored name.</param>
+        /// <param name="displayKey">Stable presentation key.</param>
+        public ThreatDefinition(EntityDefinitionId definitionId, ThreatKind kind, string displayName, string displayKey)
+            : base(definitionId, EntityKind.BallisticThreat, displayName, displayKey)
+        {
+            if (kind != ThreatKind.Ballistic)
+            {
+                throw new ArgumentOutOfRangeException(nameof(kind));
+            }
+
+            ThreatKind = kind;
+        }
+
         /// <summary>Gets the threat category.</summary>
         public ThreatKind ThreatKind { get; }
 
@@ -66,9 +101,10 @@ namespace GeoSim.Domain.Entities
             EntityId id,
             GeoSim.Geography.GeoCoordinate position,
             double displayScale,
-            EntityDefaultsConfig defaults)
+            EntityDefaultsConfig defaults,
+            EntityCreationContext context)
         {
-            return new BallisticThreatEntity(id, position, DisplayKey, displayScale);
+            return new BallisticThreatEntity(id, position, DisplayName, DisplayKey, displayScale, context);
         }
     }
 
@@ -80,6 +116,18 @@ namespace GeoSim.Domain.Entities
         /// <summary>Initializes a facility definition that uses configured operational and heading defaults.</summary>
         public FacilityDefinition(EntityDefinitionId definitionId, FacilityKind kind, string displayKey)
             : base(definitionId, ToEntityKind(kind), displayKey)
+        {
+            FacilityKind = kind;
+            _usesConfiguredDefaults = true;
+        }
+
+        /// <summary>Initializes a facility definition with an authored name and configured defaults.</summary>
+        /// <param name="definitionId">Reusable definition identifier.</param>
+        /// <param name="kind">Facility role.</param>
+        /// <param name="displayName">Human-readable authored name.</param>
+        /// <param name="displayKey">Stable presentation key.</param>
+        public FacilityDefinition(EntityDefinitionId definitionId, FacilityKind kind, string displayName, string displayKey)
+            : base(definitionId, ToEntityKind(kind), displayName, displayKey)
         {
             FacilityKind = kind;
             _usesConfiguredDefaults = true;
@@ -109,6 +157,32 @@ namespace GeoSim.Domain.Entities
             DefaultHeadingDegrees = GeoSim.Geography.GeoMath.NormalizeBearingDegrees(defaultHeadingDegrees);
         }
 
+        /// <summary>Initializes a facility definition with authored name and explicit initial state.</summary>
+        /// <param name="definitionId">Reusable definition identifier.</param>
+        /// <param name="kind">Facility role.</param>
+        /// <param name="displayName">Human-readable authored name.</param>
+        /// <param name="displayKey">Stable presentation key.</param>
+        /// <param name="defaultOperational">Initial operational state.</param>
+        /// <param name="defaultHeadingDegrees">Heading clockwise from geodetic north.</param>
+        public FacilityDefinition(
+            EntityDefinitionId definitionId,
+            FacilityKind kind,
+            string displayName,
+            string displayKey,
+            bool defaultOperational,
+            double defaultHeadingDegrees)
+            : base(definitionId, ToEntityKind(kind), displayName, displayKey)
+        {
+            if (double.IsNaN(defaultHeadingDegrees) || double.IsInfinity(defaultHeadingDegrees))
+            {
+                throw new ArgumentOutOfRangeException(nameof(defaultHeadingDegrees));
+            }
+
+            FacilityKind = kind;
+            DefaultOperational = defaultOperational;
+            DefaultHeadingDegrees = GeoSim.Geography.GeoMath.NormalizeBearingDegrees(defaultHeadingDegrees);
+        }
+
         /// <summary>Gets the facility role.</summary>
         public FacilityKind FacilityKind { get; }
         /// <summary>Gets its initial operational state.</summary>
@@ -120,18 +194,19 @@ namespace GeoSim.Domain.Entities
             EntityId id,
             GeoSim.Geography.GeoCoordinate position,
             double displayScale,
-            EntityDefaultsConfig defaults)
+            EntityDefaultsConfig defaults,
+            EntityCreationContext context)
         {
             bool operational = _usesConfiguredDefaults ? defaults.Facility.DefaultOperational : DefaultOperational;
             double heading = _usesConfiguredDefaults ? defaults.Facility.DefaultHeadingDegrees : DefaultHeadingDegrees;
             switch (FacilityKind)
             {
                 case FacilityKind.Radar:
-                    return new RadarFacility(id, position, DisplayKey, displayScale, operational, heading);
+                    return new RadarFacility(id, position, DisplayName, DisplayKey, displayScale, operational, heading, context);
                 case FacilityKind.CommandCenter:
-                    return new CommandCenterFacility(id, position, DisplayKey, displayScale, operational, heading);
+                    return new CommandCenterFacility(id, position, DisplayName, DisplayKey, displayScale, operational, heading, context);
                 case FacilityKind.Launcher:
-                    return new LauncherFacility(id, position, DisplayKey, displayScale, operational, heading);
+                    return new LauncherFacility(id, position, DisplayName, DisplayKey, displayScale, operational, heading, context);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(FacilityKind));
             }
@@ -158,13 +233,23 @@ namespace GeoSim.Domain.Entities
         {
         }
 
+        /// <summary>Initializes an interceptor definition with an authored name.</summary>
+        /// <param name="definitionId">Reusable definition identifier.</param>
+        /// <param name="displayName">Human-readable authored name.</param>
+        /// <param name="displayKey">Stable presentation key.</param>
+        public InterceptorDefinition(EntityDefinitionId definitionId, string displayName, string displayKey)
+            : base(definitionId, EntityKind.Interceptor, displayName, displayKey)
+        {
+        }
+
         internal override SimEntity Create(
             EntityId id,
             GeoSim.Geography.GeoCoordinate position,
             double displayScale,
-            EntityDefaultsConfig defaults)
+            EntityDefaultsConfig defaults,
+            EntityCreationContext context)
         {
-            return new InterceptorEntity(id, position, DisplayKey, displayScale);
+            return new InterceptorEntity(id, position, DisplayName, DisplayKey, displayScale, context);
         }
     }
 }

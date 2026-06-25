@@ -93,6 +93,42 @@ namespace GeoSim.Configuration
                 AppendEntityDefaults(builder, config.EntityDefaults);
             }
 
+            if (config.Scenario != null)
+            {
+                builder.Append(",\"scenario\":{\"enabled\":");
+                builder.Append(config.Scenario.Enabled ? "true" : "false");
+                builder.Append(",\"selectedScenarioId\":");
+                if (config.Scenario.SelectedScenarioId == null)
+                {
+                    builder.Append("null");
+                }
+                else
+                {
+                    AppendJsonString(builder, config.Scenario.SelectedScenarioId);
+                }
+
+                builder.Append(",\"maximumScheduledEvents\":");
+                builder.Append(config.Scenario.MaximumScheduledEvents.ToString(CultureInfo.InvariantCulture));
+                builder.Append(",\"maximumDurationTicks\":");
+                builder.Append(config.Scenario.MaximumDurationTicks.ToString(CultureInfo.InvariantCulture));
+                builder.Append('}');
+            }
+
+            if (config.Movement != null)
+            {
+                builder.Append(",\"movement\":{\"defaultPlaybackSpeedScale\":");
+                AppendNumber(builder, config.Movement.DefaultPlaybackSpeedScale);
+                builder.Append(",\"minimumPlaybackSpeedScale\":");
+                AppendNumber(builder, config.Movement.MinimumPlaybackSpeedScale);
+                builder.Append(",\"maximumPlaybackSpeedScale\":");
+                AppendNumber(builder, config.Movement.MaximumPlaybackSpeedScale);
+                builder.Append(",\"maximumWaypointsPerProfile\":");
+                builder.Append(config.Movement.MaximumWaypointsPerProfile.ToString(CultureInfo.InvariantCulture));
+                builder.Append(",\"maximumProfileDurationTicks\":");
+                builder.Append(config.Movement.MaximumProfileDurationTicks.ToString(CultureInfo.InvariantCulture));
+                builder.Append('}');
+            }
+
             builder.Append('}');
             return builder.ToString();
         }
@@ -139,7 +175,58 @@ namespace GeoSim.Configuration
             config.Rendering = ReadRendering(root, config.Rendering, issues);
             config.Terrain = ReadTerrain(root, config.Terrain, config.Geography.ReferenceOrigin, issues);
             config.EntityDefaults = ReadEntityDefaults(root, config.EntityDefaults, issues);
+            config.Scenario = ReadScenario(root, config.Scenario, issues);
+            config.Movement = ReadMovement(root, config.Movement, issues);
             return new ConfigDecodeResult(config, unknownKeys.AsReadOnly(), issues.AsReadOnly());
+        }
+
+        private static ScenarioConfig ReadScenario(JsonNode root, ScenarioConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("scenario", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("scenario", "config.section.invalid", "The scenario section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "scenario", ScenarioKeys, null, issues);
+            return new ScenarioConfig
+            {
+                Enabled = ReadBoolean(section, "enabled", "scenario.enabled", defaults.Enabled, issues),
+                SelectedScenarioId = ReadNullableString(section, "selectedScenarioId", "scenario.selectedScenarioId", defaults.SelectedScenarioId, issues),
+                MaximumScheduledEvents = ReadInt(section, "maximumScheduledEvents", "scenario.maximumScheduledEvents", defaults.MaximumScheduledEvents, issues),
+                MaximumDurationTicks = ReadLong(section, "maximumDurationTicks", "scenario.maximumDurationTicks", defaults.MaximumDurationTicks, issues)
+            };
+        }
+
+        private static MovementConfig ReadMovement(JsonNode root, MovementConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("movement", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("movement", "config.section.invalid", "The movement section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "movement", MovementKeys, null, issues);
+            return new MovementConfig
+            {
+                DefaultPlaybackSpeedScale = ReadDouble(section, "defaultPlaybackSpeedScale", "movement.defaultPlaybackSpeedScale", defaults.DefaultPlaybackSpeedScale, issues),
+                MinimumPlaybackSpeedScale = ReadDouble(section, "minimumPlaybackSpeedScale", "movement.minimumPlaybackSpeedScale", defaults.MinimumPlaybackSpeedScale, issues),
+                MaximumPlaybackSpeedScale = ReadDouble(section, "maximumPlaybackSpeedScale", "movement.maximumPlaybackSpeedScale", defaults.MaximumPlaybackSpeedScale, issues),
+                MaximumWaypointsPerProfile = ReadInt(section, "maximumWaypointsPerProfile", "movement.maximumWaypointsPerProfile", defaults.MaximumWaypointsPerProfile, issues),
+                MaximumProfileDurationTicks = ReadLong(section, "maximumProfileDurationTicks", "movement.maximumProfileDurationTicks", defaults.MaximumProfileDurationTicks, issues)
+            };
         }
 
         private static TerrainConfig ReadTerrain(
@@ -521,6 +608,26 @@ namespace GeoSim.Configuration
             return result;
         }
 
+        private static long ReadLong(JsonNode section, string key, string path, long defaultValue, IList<ConfigIssue> issues)
+        {
+            JsonNode value;
+            long result;
+            if (!section.ObjectValue.TryGetValue(key, out value))
+            {
+                issues.Add(Issue(path, "config.value.missing", "The value was replaced with its default."));
+                return defaultValue;
+            }
+
+            if (value.Kind != JsonKind.Number
+                || !long.TryParse(value.ScalarValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
+            {
+                issues.Add(Issue(path, "config.value.invalidType", "The value must be an integer and was replaced with its default."));
+                return defaultValue;
+            }
+
+            return result;
+        }
+
         private static bool ReadBoolean(JsonNode section, string key, string path, bool defaultValue, IList<ConfigIssue> issues)
         {
             JsonNode value;
@@ -553,6 +660,29 @@ namespace GeoSim.Configuration
             }
 
             AddMissingOrTypeIssue(section, key, path, key, issues);
+            return defaultValue;
+        }
+
+        private static string ReadNullableString(JsonNode section, string key, string path, string defaultValue, IList<ConfigIssue> issues)
+        {
+            JsonNode value;
+            if (!section.ObjectValue.TryGetValue(key, out value))
+            {
+                issues.Add(Issue(path, "config.value.missing", "The value was replaced with its default."));
+                return defaultValue;
+            }
+
+            if (value.Kind == JsonKind.Null)
+            {
+                return null;
+            }
+
+            if (value.Kind == JsonKind.String)
+            {
+                return value.ScalarValue;
+            }
+
+            issues.Add(Issue(path, "config.value.invalidType", "The value must be a string or null and was replaced with its default."));
             return defaultValue;
         }
 
@@ -765,7 +895,7 @@ namespace GeoSim.Configuration
 
         private static readonly HashSet<string> RootKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults"
+            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement"
         };
         private static readonly HashSet<string> GeneralKeys = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -809,6 +939,15 @@ namespace GeoSim.Configuration
         private static readonly HashSet<string> FacilityDefaultsKeys = new HashSet<string>(StringComparer.Ordinal)
         {
             "displayScale", "defaultHeadingDegrees", "defaultOperational"
+        };
+        private static readonly HashSet<string> ScenarioKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "enabled", "selectedScenarioId", "maximumScheduledEvents", "maximumDurationTicks"
+        };
+        private static readonly HashSet<string> MovementKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "defaultPlaybackSpeedScale", "minimumPlaybackSpeedScale", "maximumPlaybackSpeedScale",
+            "maximumWaypointsPerProfile", "maximumProfileDurationTicks"
         };
 
         internal sealed class ConfigDecodeResult

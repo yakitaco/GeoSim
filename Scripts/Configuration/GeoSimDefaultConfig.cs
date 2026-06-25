@@ -77,6 +77,21 @@ namespace GeoSim.Configuration
                         DefaultOperational = true
                     },
                     MaximumEntities = 4096
+                },
+                Scenario = new ScenarioConfig
+                {
+                    Enabled = false,
+                    SelectedScenarioId = null,
+                    MaximumScheduledEvents = 16384,
+                    MaximumDurationTicks = 360000
+                },
+                Movement = new MovementConfig
+                {
+                    DefaultPlaybackSpeedScale = 1.0,
+                    MinimumPlaybackSpeedScale = 0.25,
+                    MaximumPlaybackSpeedScale = 4.0,
+                    MaximumWaypointsPerProfile = 128,
+                    MaximumProfileDurationTicks = 360000
                 }
             };
         }

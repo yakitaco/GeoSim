@@ -50,6 +50,26 @@ namespace GeoSim.Domain.Entities
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         public EntityCreationResult Create(EntityDefinition definition, GeoCoordinate initialPosition)
         {
+            if (definition == null)
+            {
+                throw new ArgumentNullException(nameof(definition));
+            }
+
+            var context = new EntityCreationContext(0, 0.0, definition.DefinitionId);
+            return Create(definition, initialPosition, context);
+        }
+
+        /// <summary>Creates and registers an entity with simulation-time metadata.</summary>
+        /// <param name="definition">Validated immutable entity definition.</param>
+        /// <param name="initialPosition">Authoritative WGS84 position.</param>
+        /// <param name="context">Simulation tick, time, and source definition metadata.</param>
+        /// <returns>Creation status and entity when successful.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public EntityCreationResult Create(
+            EntityDefinition definition,
+            GeoCoordinate initialPosition,
+            EntityCreationContext context)
+        {
             EnsureNotDisposed();
             if (definition == null)
             {
@@ -61,7 +81,19 @@ namespace GeoSim.Domain.Entities
                 throw new ArgumentNullException(nameof(initialPosition));
             }
 
-            if (_world.State != SimulationWorldState.Ready)
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+
+            if (context.ConfigurationId != definition.DefinitionId)
+            {
+                return Reject(EntityCreationStatus.InvalidDefinition, "The creation context does not match the entity definition.");
+            }
+
+            if (_world.State != SimulationWorldState.Ready
+                && _world.State != SimulationWorldState.Running
+                && _world.State != SimulationWorldState.Paused)
             {
                 return Reject(EntityCreationStatus.WorldNotReady, "The world is not ready.");
             }
@@ -87,7 +119,7 @@ namespace GeoSim.Domain.Entities
             }
 
             double displayScale = GetDisplayScale(definition.Kind);
-            SimEntity entity = definition.Create(id, initialPosition, displayScale, _config.EntityDefaults);
+            SimEntity entity = definition.Create(id, initialPosition, displayScale, _config.EntityDefaults, context);
             if (!_world.EntityRegistry.Register(entity))
             {
                 return Reject(EntityCreationStatus.RegistryRejected, "The world registry rejected the entity identity.");

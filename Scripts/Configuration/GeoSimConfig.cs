@@ -30,6 +30,12 @@ namespace GeoSim.Configuration
         /// <summary>Gets or sets optional initial entity defaults.</summary>
         public EntityDefaultsConfig EntityDefaults { get; set; }
 
+        /// <summary>Gets or sets optional scenario selection and validation limits.</summary>
+        public ScenarioConfig Scenario { get; set; }
+
+        /// <summary>Gets or sets optional waypoint playback settings.</summary>
+        public MovementConfig Movement { get; set; }
+
         /// <summary>
         /// Creates a deep copy of this configuration.
         /// </summary>
@@ -44,7 +50,9 @@ namespace GeoSim.Configuration
                 Geography = Geography == null ? null : Geography.Copy(),
                 Rendering = Rendering == null ? null : Rendering.Copy(),
                 Terrain = Terrain == null ? null : Terrain.Copy(),
-                EntityDefaults = EntityDefaults == null ? null : EntityDefaults.Copy()
+                EntityDefaults = EntityDefaults == null ? null : EntityDefaults.Copy(),
+                Scenario = Scenario == null ? null : Scenario.Copy(),
+                Movement = Movement == null ? null : Movement.Copy()
             };
         }
     }
@@ -138,6 +146,64 @@ namespace GeoSim.Configuration
                 CreateDirectionalLightIfMissing = CreateDirectionalLightIfMissing,
                 CreateBootstrapFloor = CreateBootstrapFloor,
                 BootstrapFloorSizeMeters = BootstrapFloorSizeMeters
+            };
+        }
+    }
+
+    /// <summary>Contains scenario selection and bounded scenario data limits.</summary>
+    public sealed class ScenarioConfig
+    {
+        /// <summary>Gets or sets whether a scenario is loaded at startup.</summary>
+        public bool Enabled { get; set; }
+
+        /// <summary>Gets or sets the selected stable scenario identifier.</summary>
+        public string SelectedScenarioId { get; set; }
+
+        /// <summary>Gets or sets the maximum number of scheduled events.</summary>
+        public int MaximumScheduledEvents { get; set; }
+
+        /// <summary>Gets or sets the maximum scenario-relative duration in ticks.</summary>
+        public long MaximumDurationTicks { get; set; }
+
+        internal ScenarioConfig Copy()
+        {
+            return new ScenarioConfig
+            {
+                Enabled = Enabled,
+                SelectedScenarioId = SelectedScenarioId,
+                MaximumScheduledEvents = MaximumScheduledEvents,
+                MaximumDurationTicks = MaximumDurationTicks
+            };
+        }
+    }
+
+    /// <summary>Contains bounded game-only waypoint playback settings.</summary>
+    public sealed class MovementConfig
+    {
+        /// <summary>Gets or sets the default dimensionless playback scale.</summary>
+        public double DefaultPlaybackSpeedScale { get; set; }
+
+        /// <summary>Gets or sets the minimum allowed playback scale.</summary>
+        public double MinimumPlaybackSpeedScale { get; set; }
+
+        /// <summary>Gets or sets the maximum allowed playback scale.</summary>
+        public double MaximumPlaybackSpeedScale { get; set; }
+
+        /// <summary>Gets or sets the maximum waypoint count in a profile.</summary>
+        public int MaximumWaypointsPerProfile { get; set; }
+
+        /// <summary>Gets or sets the maximum profile duration in ticks.</summary>
+        public long MaximumProfileDurationTicks { get; set; }
+
+        internal MovementConfig Copy()
+        {
+            return new MovementConfig
+            {
+                DefaultPlaybackSpeedScale = DefaultPlaybackSpeedScale,
+                MinimumPlaybackSpeedScale = MinimumPlaybackSpeedScale,
+                MaximumPlaybackSpeedScale = MaximumPlaybackSpeedScale,
+                MaximumWaypointsPerProfile = MaximumWaypointsPerProfile,
+                MaximumProfileDurationTicks = MaximumProfileDurationTicks
             };
         }
     }

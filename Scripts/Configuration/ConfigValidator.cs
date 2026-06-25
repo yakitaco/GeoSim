@@ -97,7 +97,87 @@ namespace GeoSim.Configuration
             EntityDefaultsConfig entityDefaults = normalized.EntityDefaults;
             ValidateEntityDefaults(ref entityDefaults, defaults.EntityDefaults, issues, ref isValid);
             normalized.EntityDefaults = entityDefaults;
+            if (normalized.Scenario == null)
+            {
+                normalized.Scenario = defaults.Scenario.Copy();
+            }
+
+            ScenarioConfig scenario = normalized.Scenario;
+            ValidateScenario(ref scenario, defaults.Scenario, issues, ref isValid);
+            normalized.Scenario = scenario;
+            if (normalized.Movement == null)
+            {
+                normalized.Movement = defaults.Movement.Copy();
+            }
+
+            MovementConfig movement = normalized.Movement;
+            ValidateMovement(ref movement, defaults.Movement, issues, ref isValid);
+            normalized.Movement = movement;
             return new ConfigValidationResult(normalized, isValid, issues);
+        }
+
+        private static void ValidateScenario(
+            ref ScenarioConfig config,
+            ScenarioConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            bool valid = true;
+            if (config.Enabled && !IsStableIdentifier(config.SelectedScenarioId))
+            {
+                AddWarning(issues, "scenario.selectedScenarioId", "config.value.invalid", "An enabled scenario requires a stable scenario identifier.");
+                valid = false;
+            }
+            else if (config.SelectedScenarioId != null && !IsStableIdentifier(config.SelectedScenarioId))
+            {
+                AddWarning(issues, "scenario.selectedScenarioId", "config.value.invalid", "The selected scenario identifier is invalid.");
+                valid = false;
+            }
+
+            if (config.MaximumScheduledEvents < 1 || config.MaximumScheduledEvents > 65536)
+            {
+                AddWarning(issues, "scenario.maximumScheduledEvents", "config.value.outOfRange", "The scheduled event limit was replaced with its default.");
+                valid = false;
+            }
+
+            if (config.MaximumDurationTicks < 1 || config.MaximumDurationTicks > 3600000)
+            {
+                AddWarning(issues, "scenario.maximumDurationTicks", "config.value.outOfRange", "The scenario duration limit was replaced with its default.");
+                valid = false;
+            }
+
+            if (!valid)
+            {
+                config = defaults.Copy();
+                isValid = false;
+            }
+        }
+
+        private static void ValidateMovement(
+            ref MovementConfig config,
+            MovementConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            bool valid = IsFinite(config.MinimumPlaybackSpeedScale)
+                && config.MinimumPlaybackSpeedScale >= 0.01
+                && config.MinimumPlaybackSpeedScale <= 4.0
+                && IsFinite(config.MaximumPlaybackSpeedScale)
+                && config.MaximumPlaybackSpeedScale >= config.MinimumPlaybackSpeedScale
+                && config.MaximumPlaybackSpeedScale <= 4.0
+                && IsFinite(config.DefaultPlaybackSpeedScale)
+                && config.DefaultPlaybackSpeedScale >= config.MinimumPlaybackSpeedScale
+                && config.DefaultPlaybackSpeedScale <= config.MaximumPlaybackSpeedScale
+                && config.MaximumWaypointsPerProfile >= 2
+                && config.MaximumWaypointsPerProfile <= 1024
+                && config.MaximumProfileDurationTicks >= 1
+                && config.MaximumProfileDurationTicks <= 3600000;
+            if (!valid)
+            {
+                AddWarning(issues, "movement", "config.section.invalid", "The movement settings were replaced with defaults.");
+                config = defaults.Copy();
+                isValid = false;
+            }
         }
 
         private static void ValidateTerrain(
@@ -409,6 +489,30 @@ namespace GeoSim.Configuration
                 || string.Equals(value, "Information", StringComparison.Ordinal)
                 || string.Equals(value, "Warning", StringComparison.Ordinal)
                 || string.Equals(value, "Error", StringComparison.Ordinal);
+        }
+
+        private static bool IsStableIdentifier(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length > 64 || !IsLowerAsciiAlphaNumeric(value[0]))
+            {
+                return false;
+            }
+
+            for (int index = 1; index < value.Length; index++)
+            {
+                char character = value[index];
+                if (!IsLowerAsciiAlphaNumeric(character) && character != '.' && character != '_' && character != '-')
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsLowerAsciiAlphaNumeric(char value)
+        {
+            return value >= 'a' && value <= 'z' || value >= '0' && value <= '9';
         }
 
         private static bool IsFinite(double value)

@@ -2,10 +2,12 @@ using System;
 using GeoSim.Configuration;
 using GeoSim.Core;
 using GeoSim.Domain.Entities;
+using GeoSim.Domain.Scenario;
 using GeoSim.Environment;
 using GeoSim.Geography;
 using GeoSim.UnityAdapters.Configuration;
 using GeoSim.UnityAdapters.Rendering;
+using GeoSim.UnityAdapters.Scenario;
 using UnityEngine;
 
 namespace GeoSim.UnityAdapters.Bootstrap
@@ -21,6 +23,8 @@ namespace GeoSim.UnityAdapters.Bootstrap
         private BootstrapSceneBuilder _sceneBuilder;
         private TerrainService _terrainService;
         private EntityFactory _entityFactory;
+        private ScenarioSpawner _scenarioSpawner;
+        private ScenarioRunController _scenarioRunController;
         private TerrainVisualAdapter _terrainVisualAdapter;
         private EntityVisualAdapter _entityVisualAdapter;
         private SubscriptionToken _entityLifecycleSubscription;
@@ -43,6 +47,9 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
         /// <summary>Gets the one-way geographic-to-Unity adapter.</summary>
         public RenderCoordinateAdapter RenderCoordinateAdapter { get; private set; }
+
+        /// <summary>Gets the selected Scenario run controller, when Scenario mode is enabled.</summary>
+        public ScenarioRunController ScenarioRunController { get { return _scenarioRunController; } }
 
         private void Awake()
         {
@@ -121,23 +128,84 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 return;
             }
 
+            GeoSimConfig effectiveConfig = loadResult.Config;
+            ScenarioDefinition scenarioDefinition = null;
+            ScenarioValidator scenarioValidator = null;
+            if (loadResult.Config.Scenario != null && loadResult.Config.Scenario.Enabled)
+            {
+                var scenarioRepository = new ScenarioRepository(
+                    new ScenarioFileStorage(Application.persistentDataPath),
+                    new ScenarioJsonCodec());
+                ScenarioLoadResult scenarioLoad = scenarioRepository.Load(loadResult.Config.Scenario.SelectedScenarioId);
+                if (!scenarioLoad.IsSuccess)
+                {
+                    Debug.LogError(
+                        "GeoSim initialization stopped because the selected Scenario could not be loaded: ["
+                        + scenarioLoad.IssueCode + "] " + scenarioLoad.Message,
+                        this);
+                    return;
+                }
+
+                scenarioDefinition = scenarioLoad.Definition;
+                var geodesicCalculator = new GeodesicCalculator();
+                scenarioValidator = new ScenarioValidator(geodesicCalculator);
+                ScenarioValidationResult staticValidation = scenarioValidator.ValidateStatic(
+                    scenarioDefinition,
+                    loadResult.Config);
+                if (!staticValidation.IsValid)
+                {
+                    foreach (ScenarioValidationIssue issue in staticValidation.Issues)
+                    {
+                        Debug.LogError("Scenario " + issue.Path + " [" + issue.Code + "]: " + issue.Message, this);
+                    }
+
+                    Debug.LogError("GeoSim initialization stopped because the Scenario definition is invalid.", this);
+                    return;
+                }
+
+                effectiveConfig = new ScenarioConfigResolver().Resolve(loadResult.Config, scenarioDefinition);
+                ConfigValidationResult effectiveValidation = validator.ValidateAndNormalize(effectiveConfig);
+                if (!effectiveValidation.IsValid)
+                {
+                    foreach (ConfigIssue issue in effectiveValidation.Issues)
+                    {
+                        LogConfigIssue(issue);
+                    }
+
+                    Debug.LogError("GeoSim initialization stopped because the effective Scenario configuration is invalid.", this);
+                    return;
+                }
+
+                effectiveConfig = effectiveValidation.NormalizedConfig;
+            }
+
             try
             {
                 var logSink = new UnitySimulationLogSink();
                 var worldFactory = new SimulationWorldFactory(logSink, validator);
-                _world = worldFactory.Create(loadResult.Config);
-                GeoReference = new GeoReference(loadResult.Config.Geography.ReferenceOrigin);
+                _world = worldFactory.Create(effectiveConfig);
+                if (scenarioDefinition != null)
+                {
+                    _world.Logger.Log(
+                        SimulationLogLevel.Information,
+                        SimulationLogCategory.InitializationError,
+                        nameof(GeoSimBootstrap),
+                        "P3.Scenario.Loaded",
+                        "Selected Scenario " + scenarioDefinition.ScenarioId + " was loaded.");
+                }
+
+                GeoReference = new GeoReference(effectiveConfig.Geography.ReferenceOrigin);
                 RenderCoordinateAdapter = new RenderCoordinateAdapter(
                     GeoReference,
-                    loadResult.Config.Rendering.MetersPerUnityUnit);
+                    effectiveConfig.Rendering.MetersPerUnityUnit);
                 _terrainService = new TerrainService(_world, new GeodesicCalculator());
-                _entityFactory = new EntityFactory(_world, loadResult.Config);
+                _entityFactory = new EntityFactory(_world, effectiveConfig);
                 RenderingConfig rendering = CreateRuntimeRenderingConfig(
-                    loadResult.Config.Rendering,
-                    loadResult.Config.Terrain.Enabled);
+                    effectiveConfig.Rendering,
+                    effectiveConfig.Terrain.Enabled);
                 _sceneBuilder = new BootstrapSceneBuilder(_world.Logger, rendering);
                 _sceneBuilder.Build(transform);
-                TerrainConfig terrain = loadResult.Config.Terrain;
+                TerrainConfig terrain = effectiveConfig.Terrain;
                 _entityVisualAdapter = new EntityVisualAdapter(
                     RenderCoordinateAdapter,
                     _sceneBuilder.VisualRoot,
@@ -163,6 +231,67 @@ namespace GeoSim.UnityAdapters.Bootstrap
                     {
                         throw new InvalidOperationException("Terrain visual creation failed.");
                     }
+                }
+
+                if (scenarioDefinition != null)
+                {
+                    var geodesicCalculator = new GeodesicCalculator();
+                    ScenarioValidationResult scenarioValidation = scenarioValidator.Validate(
+                        scenarioDefinition,
+                        effectiveConfig,
+                        _terrainService.GetHeightProvider());
+                    if (!scenarioValidation.IsValid)
+                    {
+                        foreach (ScenarioValidationIssue issue in scenarioValidation.Issues)
+                        {
+                            Debug.LogError("Scenario " + issue.Path + " [" + issue.Code + "]: " + issue.Message, this);
+                            _world.Logger.Log(
+                                SimulationLogLevel.Error,
+                                SimulationLogCategory.InitializationError,
+                                nameof(ScenarioValidator),
+                                "P3.Scenario.Rejected",
+                                issue.Path + " [" + issue.Code + "]: " + issue.Message);
+                        }
+
+                        throw new InvalidOperationException("Scenario validation failed before entity identifiers were allocated.");
+                    }
+
+                    var movementController = new MovementController(
+                        _world,
+                        scenarioValidation.Plan,
+                        effectiveConfig.Movement,
+                        geodesicCalculator);
+                    _scenarioSpawner = new ScenarioSpawner(
+                        _world,
+                        scenarioValidation.Plan,
+                        _entityFactory,
+                        movementController);
+                    if (!_scenarioSpawner.SpawnInitial())
+                    {
+                        throw new InvalidOperationException("Initial Scenario entity creation failed.");
+                    }
+
+                    _scenarioRunController = new ScenarioRunController(
+                        _world,
+                        scenarioValidation.Plan,
+                        _scenarioSpawner,
+                        movementController);
+                    var scenarioEventScheduler = new ScenarioEventScheduler(
+                        scenarioValidation.Plan,
+                        _scenarioSpawner,
+                        movementController,
+                        _scenarioRunController);
+                    var visualSyncSystem = new ScenarioVisualSyncSystem(_scenarioSpawner, _entityVisualAdapter);
+                    visualSyncSystem.SynchronizeCurrentEntities();
+                    if (!_scenarioRunController.Start())
+                    {
+                        throw new InvalidOperationException("Scenario startup failed.");
+                    }
+
+                    _world.Loop.RegisterSystem(scenarioEventScheduler);
+                    _world.Loop.RegisterSystem(movementController);
+                    _world.Loop.RegisterSystem(visualSyncSystem);
+                    _world.Loop.RegisterSystem(_scenarioRunController);
                 }
 
                 _world.Start();
@@ -238,6 +367,8 @@ namespace GeoSim.UnityAdapters.Bootstrap
             }
 
             _entityFactory = null;
+            _scenarioSpawner = null;
+            _scenarioRunController = null;
             _terrainService = null;
             GeoReference = null;
             RenderCoordinateAdapter = null;
