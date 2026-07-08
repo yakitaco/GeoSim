@@ -48,6 +48,7 @@ namespace GeoSim.Core
         CoreError,
         GeographyError,
         VisualizationError,
-        EventError
+        EventError,
+        SensorError
     }
 }

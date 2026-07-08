@@ -113,6 +113,14 @@ namespace GeoSim.Configuration
             MovementConfig movement = normalized.Movement;
             ValidateMovement(ref movement, defaults.Movement, issues, ref isValid);
             normalized.Movement = movement;
+            if (normalized.Sensors == null)
+            {
+                normalized.Sensors = defaults.Sensors.Copy();
+            }
+
+            SensorsConfig sensors = normalized.Sensors;
+            ValidateSensors(ref sensors, defaults.Sensors, issues, ref isValid);
+            normalized.Sensors = sensors;
             return new ConfigValidationResult(normalized, isValid, issues);
         }
 
@@ -175,6 +183,67 @@ namespace GeoSim.Configuration
             if (!valid)
             {
                 AddWarning(issues, "movement", "config.section.invalid", "The movement settings were replaced with defaults.");
+                config = defaults.Copy();
+                isValid = false;
+            }
+        }
+
+        private static void ValidateSensors(
+            ref SensorsConfig config,
+            SensorsConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            RadarSensorSettings radar = config.Radar;
+            bool valid = radar != null
+                && config.RadarInstances != null
+                && radar.ScanPeriodTicks >= 1
+                && radar.ScanPeriodTicks <= 36000
+                && radar.RaysPerScan >= 1
+                && radar.RaysPerScan <= 256
+                && IsInRange(radar.MaxRangeMeters, 1.0, 2000000.0)
+                && IsInRange(radar.AzimuthHalfSpanDegrees, 0.0, 180.0)
+                && IsInRange(radar.ElevationMinDegrees, -90.0, 90.0)
+                && IsInRange(radar.ElevationMaxDegrees, -90.0, 90.0)
+                && radar.ElevationMinDegrees <= radar.ElevationMaxDegrees
+                && radar.QueryTriggerInteraction == SensorQueryTriggerInteraction.Ignore
+                && IsInRange(radar.RangeErrorMaxMeters, 0.0, 50000.0)
+                && IsInRange(radar.BearingErrorMaxDegrees, 0.0, 30.0)
+                && IsInRange(radar.ElevationErrorMaxDegrees, 0.0, 30.0)
+                && IsInRange(radar.DetectionFailureProbability, 0.0, 1.0)
+                && radar.ProcessingDelayTicks >= 0
+                && radar.ProcessingDelayTicks <= 36000
+                && IsInRange(radar.ConfidenceBase, 0.0, 1.0)
+                && IsFinite(radar.RangeQualityScaleMeters)
+                && radar.RangeQualityScaleMeters > 0.0
+                && radar.MaxPendingObservations >= 1
+                && radar.MaxPendingObservations <= 65536;
+
+            if (valid)
+            {
+                var sensorIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int index = 0; index < config.RadarInstances.Count; index++)
+                {
+                    RadarSensorInstanceConfig instance = config.RadarInstances[index];
+                    if (instance == null
+                        || !IsStableIdentifier(instance.SensorId)
+                        || !IsStableIdentifier(instance.FacilityInstanceKey)
+                        || !sensorIds.Add(instance.SensorId))
+                    {
+                        valid = false;
+                        AddWarning(
+                            issues,
+                            "sensors.radar.instances[" + index + "]",
+                            "config.value.invalid",
+                            "Radar sensor identifiers and Facility references must be valid and unique.");
+                        break;
+                    }
+                }
+            }
+
+            if (!valid)
+            {
+                AddWarning(issues, "sensors.radar", "config.section.invalid", "The sensor settings were replaced with defaults.");
                 config = defaults.Copy();
                 isValid = false;
             }

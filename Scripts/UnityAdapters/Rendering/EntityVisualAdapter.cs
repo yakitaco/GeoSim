@@ -143,6 +143,24 @@ namespace GeoSim.UnityAdapters.Rendering
             return false;
         }
 
+        /// <summary>Attempts to retrieve the contact collider owned by one entity presentation.</summary>
+        /// <param name="entityId">Entity identifier whose collider should be retrieved.</param>
+        /// <param name="collider">Receives the contact collider when found; otherwise null.</param>
+        /// <returns>True when the presentation has a contact collider.</returns>
+        public bool TryGetContactCollider(EntityId entityId, out Collider collider)
+        {
+            EnsureNotDisposed();
+            VisualEntry entry;
+            if (_entries.TryGetValue(entityId, out entry))
+            {
+                collider = entry.ContactCollider;
+                return collider != null;
+            }
+
+            collider = null;
+            return false;
+        }
+
         /// <summary>Replaces a view only after a complete replacement has been created successfully.</summary>
         public bool ReplacePresentation(SimEntity entity)
         {

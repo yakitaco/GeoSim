@@ -1,13 +1,16 @@
 using System;
+using System.Collections.Generic;
 using GeoSim.Configuration;
 using GeoSim.Core;
 using GeoSim.Domain.Entities;
 using GeoSim.Domain.Scenario;
+using GeoSim.Domain.Sensors;
 using GeoSim.Environment;
 using GeoSim.Geography;
 using GeoSim.UnityAdapters.Configuration;
 using GeoSim.UnityAdapters.Rendering;
 using GeoSim.UnityAdapters.Scenario;
+using GeoSim.UnityAdapters.Sensors;
 using UnityEngine;
 
 namespace GeoSim.UnityAdapters.Bootstrap
@@ -294,6 +297,19 @@ namespace GeoSim.UnityAdapters.Bootstrap
                     _world.Loop.RegisterSystem(_scenarioRunController);
                 }
 
+                List<RadarSensor> radarSensors = CreateRadarSensors(
+                    effectiveConfig,
+                    scenarioDefinition,
+                    _scenarioSpawner,
+                    _entityVisualAdapter);
+                var sensorCollection = new SensorCollection(radarSensors);
+                _world.RegisterService(sensorCollection);
+                var radarScanQuerySystem = new RadarScanQuerySystem(sensorCollection.Sensors);
+                _world.Loop.RegisterSystem(new PhysicsSyncSystem());
+                _world.Loop.RegisterSystem(radarScanQuerySystem);
+                _world.Loop.RegisterSystem(new ObservationErrorSystem(
+                    radarScanQuerySystem,
+                    new ObservationErrorModel(new GeodesicCalculator())));
                 _world.Start();
             }
             catch (Exception exception)
@@ -408,6 +424,130 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 CreateBootstrapFloor = !terrainEnabled && source.CreateBootstrapFloor,
                 BootstrapFloorSizeMeters = source.BootstrapFloorSizeMeters
             };
+        }
+
+        private List<RadarSensor> CreateRadarSensors(
+            GeoSimConfig config,
+            ScenarioDefinition scenarioDefinition,
+            ScenarioSpawner scenarioSpawner,
+            EntityVisualAdapter visualAdapter)
+        {
+            var sensors = new List<RadarSensor>();
+            IList<RadarSensorInstanceConfig> instances = config.Sensors.RadarInstances;
+            if (instances.Count == 0)
+            {
+                return sensors;
+            }
+
+            if (scenarioDefinition == null || scenarioSpawner == null)
+            {
+                throw new InvalidOperationException("Configured sensors require an enabled Scenario with initial Facility instances.");
+            }
+
+            var orderedInstances = new List<RadarSensorInstanceConfig>(instances);
+            orderedInstances.Sort((left, right) => string.CompareOrdinal(left.SensorId, right.SensorId));
+            var querySettings = new PhysicsQuerySettings(config.Terrain, config.Rendering);
+            Physics.SyncTransforms();
+            var bindings = new List<SensorBinding>(orderedInstances.Count);
+
+            try
+            {
+                foreach (RadarSensorInstanceConfig instance in orderedInstances)
+                {
+                    SimEntity entity;
+                    if (!scenarioSpawner.TryGetEntity(instance.FacilityInstanceKey, out entity)
+                        || !(entity is FacilityEntity))
+                    {
+                        throw new InvalidOperationException(
+                            "Sensor " + instance.SensorId + " does not resolve to a tick-zero Facility instance.");
+                    }
+
+                    Collider ownCollider;
+                    if (!visualAdapter.TryGetContactCollider(entity.Id, out ownCollider))
+                    {
+                        throw new InvalidOperationException(
+                            "The owning Facility collider is unavailable for sensor " + instance.SensorId + ".");
+                    }
+
+                    var mountValidator = new UnityPhysicsQueryAdapter(
+                        RenderCoordinateAdapter,
+                        querySettings,
+                        new[] { ownCollider },
+                        _world.Logger,
+                        new SensorId(instance.SensorId));
+                    try
+                    {
+                        mountValidator.ValidateMountOutsideTerrain(entity.Position);
+                    }
+                    finally
+                    {
+                        mountValidator.Dispose();
+                    }
+
+                    bindings.Add(new SensorBinding(
+                        instance,
+                        (FacilityEntity)entity,
+                        ownCollider));
+                }
+
+                foreach (SensorBinding binding in bindings)
+                {
+                    RadarSensorInstanceConfig instance = binding.Instance;
+                    var sensorId = new SensorId(instance.SensorId);
+                    var queryAdapter = new UnityPhysicsQueryAdapter(
+                        RenderCoordinateAdapter,
+                        querySettings,
+                        new[] { binding.OwnCollider },
+                        _world.Logger,
+                        sensorId);
+                    try
+                    {
+                        sensors.Add(new RadarSensor(
+                            instance,
+                            config.Sensors.Radar,
+                            new SensorPoseProvider(binding.Facility),
+                            queryAdapter,
+                            _world.Random.GetStream("sensor.observation-error." + instance.SensorId),
+                            _world.Context));
+                        queryAdapter = null;
+                    }
+                    finally
+                    {
+                        if (queryAdapter != null)
+                        {
+                            queryAdapter.Dispose();
+                        }
+                    }
+                }
+
+                return sensors;
+            }
+            catch
+            {
+                for (int index = sensors.Count - 1; index >= 0; index--)
+                {
+                    sensors[index].Dispose();
+                }
+
+                throw;
+            }
+        }
+
+        private sealed class SensorBinding
+        {
+            public SensorBinding(
+                RadarSensorInstanceConfig instance,
+                FacilityEntity facility,
+                Collider ownCollider)
+            {
+                Instance = instance;
+                Facility = facility;
+                OwnCollider = ownCollider;
+            }
+
+            public RadarSensorInstanceConfig Instance { get; }
+            public FacilityEntity Facility { get; }
+            public Collider OwnCollider { get; }
         }
     }
 }

@@ -36,6 +36,9 @@ namespace GeoSim.Configuration
         /// <summary>Gets or sets optional waypoint playback settings.</summary>
         public MovementConfig Movement { get; set; }
 
+        /// <summary>Gets or sets optional virtual sensor settings.</summary>
+        public SensorsConfig Sensors { get; set; }
+
         /// <summary>
         /// Creates a deep copy of this configuration.
         /// </summary>
@@ -52,7 +55,8 @@ namespace GeoSim.Configuration
                 Terrain = Terrain == null ? null : Terrain.Copy(),
                 EntityDefaults = EntityDefaults == null ? null : EntityDefaults.Copy(),
                 Scenario = Scenario == null ? null : Scenario.Copy(),
-                Movement = Movement == null ? null : Movement.Copy()
+                Movement = Movement == null ? null : Movement.Copy(),
+                Sensors = Sensors == null ? null : Sensors.Copy()
             };
         }
     }

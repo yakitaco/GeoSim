@@ -92,6 +92,28 @@ namespace GeoSim.Configuration
                     MaximumPlaybackSpeedScale = 4.0,
                     MaximumWaypointsPerProfile = 128,
                     MaximumProfileDurationTicks = 360000
+                },
+                Sensors = new SensorsConfig
+                {
+                    RadarInstances = new List<RadarSensorInstanceConfig>(),
+                    Radar = new RadarSensorSettings
+                    {
+                        ScanPeriodTicks = 10,
+                        RaysPerScan = 9,
+                        MaxRangeMeters = 120000.0,
+                        AzimuthHalfSpanDegrees = 60.0,
+                        ElevationMinDegrees = -10.0,
+                        ElevationMaxDegrees = 45.0,
+                        QueryTriggerInteraction = SensorQueryTriggerInteraction.Ignore,
+                        RangeErrorMaxMeters = 0.0,
+                        BearingErrorMaxDegrees = 0.0,
+                        ElevationErrorMaxDegrees = 0.0,
+                        DetectionFailureProbability = 0.0,
+                        ProcessingDelayTicks = 0,
+                        ConfidenceBase = 1.0,
+                        RangeQualityScaleMeters = 120000.0,
+                        MaxPendingObservations = 4096
+                    }
                 }
             };
         }

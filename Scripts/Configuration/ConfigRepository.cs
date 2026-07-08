@@ -132,16 +132,42 @@ namespace GeoSim.Configuration
 
             ConfigValidationResult validated = _validator.ValidateAndNormalize(migration.Config);
             issues.AddRange(validated.Issues);
+            bool sensorConfigurationFailed = HasBlockingSensorIssue(issues);
             bool recovered = issues.Count > 0 || !validated.IsValid || migration.IsMigrated;
+            bool canStart = !sensorConfigurationFailed;
             return new ConfigLoadResult(
                 validated.NormalizedConfig,
-                recovered ? ConfigLoadStatus.RecoveredWithDefaults : ConfigLoadStatus.Loaded,
-                true,
+                sensorConfigurationFailed
+                    ? ConfigLoadStatus.Failed
+                    : recovered ? ConfigLoadStatus.RecoveredWithDefaults : ConfigLoadStatus.Loaded,
+                canStart,
                 false,
                 migration.IsMigrated,
                 false,
                 false,
                 issues);
+        }
+
+        private static bool HasBlockingSensorIssue(IEnumerable<ConfigIssue> issues)
+        {
+            foreach (ConfigIssue issue in issues)
+            {
+                if (!issue.KeyPath.StartsWith("sensors", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (issue.Severity == ConfigIssueSeverity.Error
+                    || string.Equals(issue.IssueCode, "config.section.invalid", StringComparison.Ordinal)
+                    || string.Equals(issue.IssueCode, "config.value.invalidType", StringComparison.Ordinal)
+                    || string.Equals(issue.IssueCode, "config.value.outOfRange", StringComparison.Ordinal)
+                    || string.Equals(issue.IssueCode, "config.value.invalid", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

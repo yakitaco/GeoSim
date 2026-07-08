@@ -129,6 +129,12 @@ namespace GeoSim.Configuration
                 builder.Append('}');
             }
 
+            if (config.Sensors != null)
+            {
+                builder.Append(",\"sensors\":");
+                AppendSensors(builder, config.Sensors);
+            }
+
             builder.Append('}');
             return builder.ToString();
         }
@@ -177,6 +183,7 @@ namespace GeoSim.Configuration
             config.EntityDefaults = ReadEntityDefaults(root, config.EntityDefaults, issues);
             config.Scenario = ReadScenario(root, config.Scenario, issues);
             config.Movement = ReadMovement(root, config.Movement, issues);
+            config.Sensors = ReadSensors(root, config.Sensors, issues);
             return new ConfigDecodeResult(config, unknownKeys.AsReadOnly(), issues.AsReadOnly());
         }
 
@@ -227,6 +234,125 @@ namespace GeoSim.Configuration
                 MaximumWaypointsPerProfile = ReadInt(section, "maximumWaypointsPerProfile", "movement.maximumWaypointsPerProfile", defaults.MaximumWaypointsPerProfile, issues),
                 MaximumProfileDurationTicks = ReadLong(section, "maximumProfileDurationTicks", "movement.maximumProfileDurationTicks", defaults.MaximumProfileDurationTicks, issues)
             };
+        }
+
+        private static SensorsConfig ReadSensors(JsonNode root, SensorsConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("sensors", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("sensors", "config.section.invalid", "The sensors section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "sensors", SensorsKeys, null, issues);
+            JsonNode radar;
+            if (!section.ObjectValue.TryGetValue("radar", out radar))
+            {
+                issues.Add(Issue("sensors.radar", "config.section.missing", "The radar section was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            if (radar.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("sensors.radar", "config.section.invalid", "The radar section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(radar, "sensors.radar", RadarSensorKeys, null, issues);
+            string triggerText = ReadString(
+                radar,
+                "queryTriggerInteraction",
+                "sensors.radar.queryTriggerInteraction",
+                defaults.Radar.QueryTriggerInteraction.ToString(),
+                issues);
+            SensorQueryTriggerInteraction triggerInteraction;
+            if (!Enum.TryParse(triggerText, false, out triggerInteraction)
+                || !Enum.IsDefined(typeof(SensorQueryTriggerInteraction), triggerInteraction))
+            {
+                triggerInteraction = (SensorQueryTriggerInteraction)(-1);
+            }
+
+            return new SensorsConfig
+            {
+                RadarInstances = ReadRadarSensorInstances(radar, defaults.RadarInstances, issues),
+                Radar = new RadarSensorSettings
+                {
+                    ScanPeriodTicks = ReadInt(radar, "scanPeriodTicks", "sensors.radar.scanPeriodTicks", defaults.Radar.ScanPeriodTicks, issues),
+                    RaysPerScan = ReadInt(radar, "raysPerScan", "sensors.radar.raysPerScan", defaults.Radar.RaysPerScan, issues),
+                    MaxRangeMeters = ReadDouble(radar, "maxRangeMeters", "sensors.radar.maxRangeMeters", defaults.Radar.MaxRangeMeters, issues),
+                    AzimuthHalfSpanDegrees = ReadDouble(radar, "azimuthHalfSpanDegrees", "sensors.radar.azimuthHalfSpanDegrees", defaults.Radar.AzimuthHalfSpanDegrees, issues),
+                    ElevationMinDegrees = ReadDouble(radar, "elevationMinDegrees", "sensors.radar.elevationMinDegrees", defaults.Radar.ElevationMinDegrees, issues),
+                    ElevationMaxDegrees = ReadDouble(radar, "elevationMaxDegrees", "sensors.radar.elevationMaxDegrees", defaults.Radar.ElevationMaxDegrees, issues),
+                    QueryTriggerInteraction = triggerInteraction,
+                    RangeErrorMaxMeters = ReadDouble(radar, "rangeErrorMaxMeters", "sensors.radar.rangeErrorMaxMeters", defaults.Radar.RangeErrorMaxMeters, issues),
+                    BearingErrorMaxDegrees = ReadDouble(radar, "bearingErrorMaxDegrees", "sensors.radar.bearingErrorMaxDegrees", defaults.Radar.BearingErrorMaxDegrees, issues),
+                    ElevationErrorMaxDegrees = ReadDouble(radar, "elevationErrorMaxDegrees", "sensors.radar.elevationErrorMaxDegrees", defaults.Radar.ElevationErrorMaxDegrees, issues),
+                    DetectionFailureProbability = ReadDouble(radar, "detectionFailureProbability", "sensors.radar.detectionFailureProbability", defaults.Radar.DetectionFailureProbability, issues),
+                    ProcessingDelayTicks = ReadInt(radar, "processingDelayTicks", "sensors.radar.processingDelayTicks", defaults.Radar.ProcessingDelayTicks, issues),
+                    ConfidenceBase = ReadDouble(radar, "confidenceBase", "sensors.radar.confidenceBase", defaults.Radar.ConfidenceBase, issues),
+                    RangeQualityScaleMeters = ReadDouble(radar, "rangeQualityScaleMeters", "sensors.radar.rangeQualityScaleMeters", defaults.Radar.RangeQualityScaleMeters, issues),
+                    MaxPendingObservations = ReadInt(radar, "maxPendingObservations", "sensors.radar.maxPendingObservations", defaults.Radar.MaxPendingObservations, issues)
+                }
+            };
+        }
+
+        private static List<RadarSensorInstanceConfig> ReadRadarSensorInstances(
+            JsonNode radar,
+            IList<RadarSensorInstanceConfig> defaults,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode array;
+            if (!radar.ObjectValue.TryGetValue("instances", out array))
+            {
+                issues.Add(Issue("sensors.radar.instances", "config.value.missing", "The sensor instance list was replaced with its default."));
+                return CopyRadarSensorInstances(defaults);
+            }
+
+            if (array.Kind != JsonKind.Array)
+            {
+                issues.Add(Issue("sensors.radar.instances", "config.value.invalidType", "Sensor instances must be an array and were replaced with their default."));
+                return CopyRadarSensorInstances(defaults);
+            }
+
+            var instances = new List<RadarSensorInstanceConfig>();
+            for (int index = 0; index < array.ArrayValue.Count; index++)
+            {
+                JsonNode instance = array.ArrayValue[index];
+                string path = "sensors.radar.instances[" + index + "]";
+                if (instance.Kind != JsonKind.Object)
+                {
+                    issues.Add(Issue(path, "config.value.invalidType", "Each sensor instance must be an object."));
+                    return CopyRadarSensorInstances(defaults);
+                }
+
+                CollectUnknown(instance, path, RadarSensorInstanceKeys, null, issues);
+                instances.Add(new RadarSensorInstanceConfig
+                {
+                    Enabled = ReadBoolean(instance, "enabled", path + ".enabled", false, issues),
+                    SensorId = ReadString(instance, "sensorId", path + ".sensorId", string.Empty, issues),
+                    FacilityInstanceKey = ReadString(instance, "facilityInstanceKey", path + ".facilityInstanceKey", string.Empty, issues)
+                });
+            }
+
+            return instances;
+        }
+
+        private static List<RadarSensorInstanceConfig> CopyRadarSensorInstances(
+            IList<RadarSensorInstanceConfig> instances)
+        {
+            var result = new List<RadarSensorInstanceConfig>();
+            foreach (RadarSensorInstanceConfig instance in instances)
+            {
+                result.Add(instance == null ? null : instance.Copy());
+            }
+
+            return result;
         }
 
         private static TerrainConfig ReadTerrain(
@@ -846,6 +972,74 @@ namespace GeoSim.Configuration
             builder.Append('}');
         }
 
+        private static void AppendSensors(StringBuilder builder, SensorsConfig config)
+        {
+            if (config.Radar == null || config.RadarInstances == null)
+            {
+                throw new ArgumentException("Radar settings and instances are required.", nameof(config));
+            }
+
+            if (!Enum.IsDefined(typeof(SensorQueryTriggerInteraction), config.Radar.QueryTriggerInteraction))
+            {
+                throw new ArgumentOutOfRangeException(nameof(config), "The sensor trigger policy is unsupported.");
+            }
+
+            builder.Append("{\"radar\":{\"instances\":[");
+            for (int index = 0; index < config.RadarInstances.Count; index++)
+            {
+                RadarSensorInstanceConfig instance = config.RadarInstances[index];
+                if (instance == null || instance.SensorId == null || instance.FacilityInstanceKey == null)
+                {
+                    throw new ArgumentException("Radar sensor instances and identifiers are required.", nameof(config));
+                }
+
+                if (index > 0)
+                {
+                    builder.Append(',');
+                }
+
+                builder.Append("{\"enabled\":");
+                builder.Append(instance.Enabled ? "true" : "false");
+                builder.Append(",\"sensorId\":");
+                AppendJsonString(builder, instance.SensorId);
+                builder.Append(",\"facilityInstanceKey\":");
+                AppendJsonString(builder, instance.FacilityInstanceKey);
+                builder.Append('}');
+            }
+
+            builder.Append("],\"scanPeriodTicks\":");
+            builder.Append(config.Radar.ScanPeriodTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"raysPerScan\":");
+            builder.Append(config.Radar.RaysPerScan.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"maxRangeMeters\":");
+            AppendNumber(builder, config.Radar.MaxRangeMeters);
+            builder.Append(",\"azimuthHalfSpanDegrees\":");
+            AppendNumber(builder, config.Radar.AzimuthHalfSpanDegrees);
+            builder.Append(",\"elevationMinDegrees\":");
+            AppendNumber(builder, config.Radar.ElevationMinDegrees);
+            builder.Append(",\"elevationMaxDegrees\":");
+            AppendNumber(builder, config.Radar.ElevationMaxDegrees);
+            builder.Append(",\"queryTriggerInteraction\":");
+            AppendJsonString(builder, config.Radar.QueryTriggerInteraction.ToString());
+            builder.Append(",\"rangeErrorMaxMeters\":");
+            AppendNumber(builder, config.Radar.RangeErrorMaxMeters);
+            builder.Append(",\"bearingErrorMaxDegrees\":");
+            AppendNumber(builder, config.Radar.BearingErrorMaxDegrees);
+            builder.Append(",\"elevationErrorMaxDegrees\":");
+            AppendNumber(builder, config.Radar.ElevationErrorMaxDegrees);
+            builder.Append(",\"detectionFailureProbability\":");
+            AppendNumber(builder, config.Radar.DetectionFailureProbability);
+            builder.Append(",\"processingDelayTicks\":");
+            builder.Append(config.Radar.ProcessingDelayTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"confidenceBase\":");
+            AppendNumber(builder, config.Radar.ConfidenceBase);
+            builder.Append(",\"rangeQualityScaleMeters\":");
+            AppendNumber(builder, config.Radar.RangeQualityScaleMeters);
+            builder.Append(",\"maxPendingObservations\":");
+            builder.Append(config.Radar.MaxPendingObservations.ToString(CultureInfo.InvariantCulture));
+            builder.Append("}}");
+        }
+
         private static void AppendNumber(StringBuilder builder, double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value))
@@ -895,7 +1089,7 @@ namespace GeoSim.Configuration
 
         private static readonly HashSet<string> RootKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement"
+            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement", "sensors"
         };
         private static readonly HashSet<string> GeneralKeys = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -948,6 +1142,21 @@ namespace GeoSim.Configuration
         {
             "defaultPlaybackSpeedScale", "minimumPlaybackSpeedScale", "maximumPlaybackSpeedScale",
             "maximumWaypointsPerProfile", "maximumProfileDurationTicks"
+        };
+        private static readonly HashSet<string> SensorsKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "radar"
+        };
+        private static readonly HashSet<string> RadarSensorKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "instances", "scanPeriodTicks", "raysPerScan", "maxRangeMeters", "azimuthHalfSpanDegrees",
+            "elevationMinDegrees", "elevationMaxDegrees", "queryTriggerInteraction", "rangeErrorMaxMeters",
+            "bearingErrorMaxDegrees", "elevationErrorMaxDegrees", "detectionFailureProbability",
+            "processingDelayTicks", "confidenceBase", "rangeQualityScaleMeters", "maxPendingObservations"
+        };
+        private static readonly HashSet<string> RadarSensorInstanceKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "enabled", "sensorId", "facilityInstanceKey"
         };
 
         internal sealed class ConfigDecodeResult

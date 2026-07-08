@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using GeoSim.Domain.Entities;
+using GeoSim.Domain.Sensors;
 using GeoSim.Configuration;
 using GeoSim.Core;
 using GeoSim.Geography;
@@ -154,19 +157,269 @@ namespace GeoSim.Tests.EditMode
             GeoSimConfig source = defaults.CreateDefaults();
             source.General.MasterSeed = ulong.MaxValue;
             source.Geography.ReferenceOrigin = new GeoCoordinate(51.5, -0.1, 75.0);
+            source.Sensors.RadarInstances.Add(new RadarSensorInstanceConfig
+            {
+                Enabled = true,
+                SensorId = "radar.primary",
+                FacilityInstanceKey = "command-center-01"
+            });
+            source.Sensors.Radar.RangeErrorMaxMeters = 250.0;
 
             GeoSimConfig decoded = codec.Deserialize(codec.Serialize(source), out IReadOnlyList<string> unknownKeys);
             Assert.That(decoded.General.MasterSeed, Is.EqualTo(ulong.MaxValue));
             Assert.That(decoded.Geography.ReferenceOrigin, Is.EqualTo(source.Geography.ReferenceOrigin));
+            Assert.That(decoded.Sensors.RadarInstances, Has.Count.EqualTo(1));
+            Assert.That(decoded.Sensors.RadarInstances[0].SensorId, Is.EqualTo("radar.primary"));
+            Assert.That(decoded.Sensors.Radar.RangeErrorMaxMeters, Is.EqualTo(250.0));
             Assert.That(unknownKeys, Is.Empty);
 
             GeoSimConfig partial = codec.Deserialize(
                 "{\"schemaVersion\":1,\"futureSetting\":true}",
                 out unknownKeys);
             Assert.That(partial.General.MasterSeed, Is.EqualTo(1UL));
+            Assert.That(partial.Sensors.RadarInstances, Is.Empty);
             Assert.That(unknownKeys, Does.Contain("futureSetting"));
             Assert.Throws<FormatException>(() => codec.Deserialize("{", out _));
             Assert.Throws<ArgumentException>(() => codec.Serialize(new GeoSimConfig { SchemaVersion = 1 }));
+        }
+
+        [Test]
+        public void SensorConfigurationAcceptsSpecifiedBoundariesAndRejectsInvalidInstances()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            var validator = new ConfigValidator(defaults);
+            GeoSimConfig config = defaults.CreateDefaults();
+            RadarSensorSettings radar = config.Sensors.Radar;
+            radar.ScanPeriodTicks = 1;
+            radar.RaysPerScan = 256;
+            radar.MaxRangeMeters = 1.0;
+            radar.AzimuthHalfSpanDegrees = 180.0;
+            radar.ElevationMinDegrees = -90.0;
+            radar.ElevationMaxDegrees = 90.0;
+            radar.RangeErrorMaxMeters = 50000.0;
+            radar.BearingErrorMaxDegrees = 30.0;
+            radar.ElevationErrorMaxDegrees = 30.0;
+            radar.DetectionFailureProbability = 1.0;
+            radar.ProcessingDelayTicks = 36000;
+            radar.ConfidenceBase = 0.0;
+            radar.RangeQualityScaleMeters = double.Epsilon;
+            radar.MaxPendingObservations = 65536;
+            Assert.That(validator.ValidateAndNormalize(config).IsValid, Is.True);
+
+            config.Sensors.RadarInstances.Add(new RadarSensorInstanceConfig
+            {
+                Enabled = true,
+                SensorId = "Radar.Primary",
+                FacilityInstanceKey = "command-center-01"
+            });
+            ConfigValidationResult invalid = validator.ValidateAndNormalize(config);
+            Assert.That(invalid.IsValid, Is.False);
+            Assert.That(invalid.NormalizedConfig.Sensors.RadarInstances, Is.Empty);
+
+            config = defaults.CreateDefaults();
+            config.Sensors.RadarInstances.Add(new RadarSensorInstanceConfig
+            {
+                Enabled = true,
+                SensorId = "radar.primary",
+                FacilityInstanceKey = "command-center-01"
+            });
+            config.Sensors.RadarInstances.Add(new RadarSensorInstanceConfig
+            {
+                Enabled = false,
+                SensorId = "radar.primary",
+                FacilityInstanceKey = "command-center-01"
+            });
+            Assert.That(validator.ValidateAndNormalize(config).IsValid, Is.False);
+        }
+
+        [Test]
+        public void SensorConfigurationCodecRejectsUnsupportedQueryPolicy()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            var codec = new ConfigJsonCodec(defaults);
+            string json = codec.Serialize(defaults.CreateDefaults())
+                .Replace("\"queryTriggerInteraction\":\"Ignore\"", "\"queryTriggerInteraction\":\"Collide\"");
+
+            GeoSimConfig decoded = codec.Deserialize(json, out IReadOnlyList<string> unknownKeys);
+            ConfigValidationResult validation = new ConfigValidator(defaults).ValidateAndNormalize(decoded);
+
+            Assert.That(unknownKeys, Is.Empty);
+            Assert.That(validation.IsValid, Is.False);
+        }
+
+        [Test]
+        public void SensorIdentifiersAndRayDirectionsEnforceCanonicalEnuContracts()
+        {
+            var id = new SensorId("radar.primary");
+            Assert.That(id.IsValid, Is.True);
+            Assert.That(id, Is.EqualTo(new SensorId("radar.primary")));
+            Assert.Throws<ArgumentException>(() => new SensorId("Radar.Primary"));
+            Assert.Throws<ArgumentException>(() => new SensorId("sensor/primary"));
+
+            SensorVector3 east = SensorRayDirectionBuilder.Create(90.0, 0.0);
+            SensorVector3 north = SensorRayDirectionBuilder.Create(0.0, 0.0);
+            SensorVector3 up = SensorRayDirectionBuilder.Create(0.0, 90.0);
+            Assert.That(east.X, Is.EqualTo(1.0).Within(1e-12));
+            Assert.That(east.Y, Is.EqualTo(0.0).Within(1e-12));
+            Assert.That(east.Z, Is.EqualTo(0.0).Within(1e-12));
+            Assert.That(north.Z, Is.EqualTo(1.0).Within(1e-12));
+            Assert.That(up.Y, Is.EqualTo(1.0).Within(1e-12));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SensorRayDirectionBuilder.Create(0.0, 90.1));
+        }
+
+        [Test]
+        public void ObservationErrorUsesBoundedDeterministicDrawsAndOwnPose()
+        {
+            GeoSimConfig config = new GeoSimDefaultConfig().CreateDefaults();
+            RadarSensorSettings settings = config.Sensors.Radar;
+            settings.RangeErrorMaxMeters = 100.0;
+            settings.BearingErrorMaxDegrees = 10.0;
+            settings.ElevationErrorMaxDegrees = 20.0;
+            settings.RangeQualityScaleMeters = 200.0;
+            SensorId sensorId = new SensorId("radar.primary");
+            var rawReturn = new RawSensorReturn(
+                sensorId,
+                4,
+                2,
+                1000.0,
+                ObservationContactCategory.FictionalThreat);
+            var pose = new SensorPose(new GeoCoordinate(0.0, 0.0, 50.0), 0.0, 0.0);
+            var errorModel = new ObservationErrorModel(new GeodesicCalculator());
+            var firstRandom = new SequenceRandomStream(0.5, 0.25, 0.75, 0.0);
+            var secondRandom = new SequenceRandomStream(0.5, 0.25, 0.75, 0.0);
+
+            ObservationErrorResult first = errorModel.Apply(
+                rawReturn, pose, 359.0, 10.0, settings, firstRandom);
+            ObservationErrorResult second = errorModel.Apply(
+                rawReturn, pose, 359.0, 10.0, settings, secondRandom);
+
+            Assert.That(first.Status, Is.EqualTo(ObservationErrorStatus.Created));
+            Assert.That(firstRandom.DrawCount, Is.EqualTo(4));
+            Assert.That(first.MeasuredRangeMeters, Is.EqualTo(950.0));
+            Assert.That(first.MeasuredBearingDegrees, Is.EqualTo(4.0));
+            Assert.That(first.MeasuredElevationDegrees, Is.EqualTo(-10.0));
+            Assert.That(first.Confidence, Is.EqualTo(0.75));
+            Assert.That(first.Quality, Is.EqualTo(ObservationQuality.Degraded));
+            Assert.That(
+                first.EstimatedPosition.EllipsoidalHeightMeters,
+                Is.EqualTo(50.0 + (950.0 * Math.Sin(GeoMath.DegreesToRadians(-10.0)))).Within(1e-9));
+            Assert.That(first.EstimatedPosition, Is.EqualTo(second.EstimatedPosition));
+            Assert.That(first.MeasuredRangeMeters, Is.EqualTo(second.MeasuredRangeMeters));
+            Assert.That(first.MeasuredBearingDegrees, Is.EqualTo(second.MeasuredBearingDegrees));
+            Assert.That(first.MeasuredElevationDegrees, Is.EqualTo(second.MeasuredElevationDegrees));
+
+            var seededFirst = new SeededRandom(712UL).GetStream("sensor.observation-error.radar.primary");
+            var seededSecond = new SeededRandom(712UL).GetStream("sensor.observation-error.radar.primary");
+            ObservationErrorResult seededResultFirst = errorModel.Apply(
+                rawReturn, pose, 359.0, 10.0, settings, seededFirst);
+            ObservationErrorResult seededResultSecond = errorModel.Apply(
+                rawReturn, pose, 359.0, 10.0, settings, seededSecond);
+            Assert.That(seededResultFirst.MeasuredRangeMeters, Is.EqualTo(seededResultSecond.MeasuredRangeMeters));
+            Assert.That(seededResultFirst.MeasuredBearingDegrees, Is.EqualTo(seededResultSecond.MeasuredBearingDegrees));
+            Assert.That(seededResultFirst.MeasuredElevationDegrees, Is.EqualTo(seededResultSecond.MeasuredElevationDegrees));
+            Assert.That(seededResultFirst.MeasuredRangeMeters, Is.InRange(900.0, 1100.0));
+            double bearingDifference = Math.Abs(
+                GeoMath.NormalizeBearingDegrees(seededResultFirst.MeasuredBearingDegrees - 359.0));
+            bearingDifference = Math.Min(bearingDifference, 360.0 - bearingDifference);
+            Assert.That(bearingDifference, Is.LessThanOrEqualTo(settings.BearingErrorMaxDegrees));
+            Assert.That(Math.Abs(seededResultFirst.MeasuredElevationDegrees - 10.0),
+                Is.LessThanOrEqualTo(settings.ElevationErrorMaxDegrees));
+
+            settings.DetectionFailureProbability = 1.0;
+            var failedRandom = new SequenceRandomStream(0.5, 0.25, 0.75, 0.0);
+            ObservationErrorResult failed = errorModel.Apply(
+                rawReturn, pose, 0.0, 0.0, settings, failedRandom);
+            Assert.That(failed.Status, Is.EqualTo(ObservationErrorStatus.DetectionFailed));
+            Assert.That(failedRandom.DrawCount, Is.EqualTo(1));
+
+            settings.DetectionFailureProbability = 0.0;
+            settings.MaxRangeMeters = 1000.0;
+            var clampRandom = new SequenceRandomStream(0.5, 0.99, 0.5, 0.5);
+            ObservationErrorResult clamped = errorModel.Apply(
+                rawReturn, pose, 0.0, 0.0, settings, clampRandom);
+            Assert.That(clamped.Status, Is.EqualTo(ObservationErrorStatus.Created));
+            Assert.That(clamped.MeasuredRangeMeters, Is.EqualTo(1000.0));
+
+            var shortReturn = new RawSensorReturn(
+                sensorId,
+                4,
+                3,
+                1.0,
+                ObservationContactCategory.FictionalThreat);
+            settings.RangeErrorMaxMeters = 10.0;
+            var invalidRangeRandom = new SequenceRandomStream(0.5, 0.0, 0.5, 0.5);
+            ObservationErrorResult invalidRange = errorModel.Apply(
+                shortReturn, pose, 0.0, 0.0, settings, invalidRangeRandom);
+            Assert.That(invalidRange.Status, Is.EqualTo(ObservationErrorStatus.InvalidMeasurement));
+
+            string[] observationProperties = typeof(RadarObservation).GetProperties()
+                .Select(property => property.Name)
+                .ToArray();
+            Assert.That(observationProperties, Does.Not.Contain("EntityId"));
+            Assert.That(observationProperties, Does.Not.Contain("Transform"));
+            Assert.That(observationProperties, Does.Not.Contain("HitPoint"));
+            CollectionAssert.AreEquivalent(
+                new[]
+                {
+                    "SensorId", "TickIndex", "RayIndex", "MeasuredRangeMeters", "ContactCategory", "ReturnKind"
+                },
+                typeof(RawSensorReturn).GetProperties().Select(property => property.Name));
+        }
+
+        [Test]
+        public void RadarSensorObservesOnDueTicksAndPublishesAfterConfiguredDelay()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            GeoSimConfig config = defaults.CreateDefaults();
+            config.Simulation.StartPaused = true;
+            config.Sensors.Radar.ScanPeriodTicks = 2;
+            config.Sensors.Radar.RaysPerScan = 1;
+            config.Sensors.Radar.ProcessingDelayTicks = 2;
+            var instance = new RadarSensorInstanceConfig
+            {
+                Enabled = true,
+                SensorId = "radar.primary",
+                FacilityInstanceKey = "facility.sensor"
+            };
+            config.Sensors.RadarInstances.Add(instance);
+            var world = new SimulationWorldFactory(new MemoryLogSink(), new ConfigValidator(defaults)).Create(config);
+            var factory = new EntityFactory(world, config);
+            var creation = factory.Create(
+                new FacilityDefinition(
+                    new EntityDefinitionId("facility.radar"),
+                    FacilityKind.Radar,
+                    "radar.facility"),
+                new GeoCoordinate(0.0, 0.0, 100.0));
+            var queryPort = new ContactQueryPort();
+            var sensor = new RadarSensor(
+                instance,
+                config.Sensors.Radar,
+                new SensorPoseProvider((FacilityEntity)creation.Entity),
+                queryPort,
+                world.Random.GetStream("sensor.observation-error.radar.primary"),
+                world.Context);
+            var querySystem = new RadarScanQuerySystem(new[] { sensor });
+            world.Loop.RegisterSystem(querySystem);
+            world.Loop.RegisterSystem(new ObservationErrorSystem(
+                querySystem,
+                new ObservationErrorModel(new GeodesicCalculator())));
+            world.Start();
+
+            Assert.That(world.StepOnce(), Is.True);
+            Assert.That(queryPort.QueryCount, Is.Zero);
+            Assert.That(world.StepOnce(), Is.True);
+            Assert.That(queryPort.QueryCount, Is.EqualTo(1));
+            Assert.That(sensor.LatestObservations, Is.Empty);
+            Assert.That(world.StepOnce(), Is.True);
+            Assert.That(sensor.LatestObservations, Is.Empty);
+            Assert.That(world.StepOnce(), Is.True);
+            Assert.That(sensor.LatestObservations, Has.Count.EqualTo(1));
+            Assert.That(sensor.LatestObservations[0].ObservationTickIndex, Is.EqualTo(2));
+            Assert.That(sensor.LatestObservations[0].ObservedAtSeconds, Is.EqualTo(0.2).Within(1e-12));
+            Assert.That(sensor.LatestObservations[0].ProcessedAtSeconds, Is.EqualTo(0.4).Within(1e-12));
+
+            sensor.Dispose();
+            world.Dispose();
         }
 
         [Test]
@@ -256,6 +509,28 @@ namespace GeoSim.Tests.EditMode
             Assert.That(futureVersion.CanStart, Is.True);
             Assert.That(futureStorage.Contents, Is.EqualTo("{\"schemaVersion\":2}"));
             Assert.That(futureStorage.WriteCount, Is.Zero);
+        }
+
+        [Test]
+        public void ConfigurationRepositoryRejectsInvalidSensorConfigurationBeforeWorldCreation()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            string invalidJson = new ConfigJsonCodec(defaults)
+                .Serialize(defaults.CreateDefaults())
+                .Replace("\"queryTriggerInteraction\":\"Ignore\"", "\"queryTriggerInteraction\":\"Collide\"");
+            var repository = new ConfigRepository(
+                new MemoryConfigStorage(invalidJson),
+                new ConfigJsonCodec(defaults),
+                new ConfigValidator(defaults),
+                defaults,
+                new ConfigMigration());
+
+            ConfigLoadResult loaded = repository.LoadOrCreate();
+
+            Assert.That(loaded.CanStart, Is.False);
+            Assert.That(loaded.Status, Is.EqualTo(ConfigLoadStatus.Failed));
+            Assert.That(loaded.Issues, Has.Some.Matches<ConfigIssue>(
+                issue => issue.KeyPath.StartsWith("sensors", StringComparison.Ordinal)));
         }
 
         [Test]
@@ -566,6 +841,60 @@ namespace GeoSim.Tests.EditMode
             public void Write(SimulationLogRecord record)
             {
                 Records.Add(record);
+            }
+        }
+
+        private sealed class ContactQueryPort : IPhysicsQueryPort
+        {
+            public int QueryCount { get; private set; }
+
+            public SensorQueryResult Query(SensorRayQuery query)
+            {
+                QueryCount++;
+                return SensorQueryResult.Contact(new RawSensorReturn(
+                    query.SensorId,
+                    query.TickIndex,
+                    query.RayIndex,
+                    1000.0,
+                    ObservationContactCategory.Facility));
+            }
+        }
+
+        private sealed class SequenceRandomStream : IRandomStream
+        {
+            private readonly double[] _values;
+            private int _index;
+
+            public SequenceRandomStream(params double[] values)
+            {
+                _values = values;
+            }
+
+            public int DrawCount { get { return _index; } }
+
+            public uint NextUInt32()
+            {
+                return (uint)(NextUnitDouble() * uint.MaxValue);
+            }
+
+            public double NextUnitDouble()
+            {
+                if (_index >= _values.Length)
+                {
+                    throw new InvalidOperationException("The test random sequence is exhausted.");
+                }
+
+                return _values[_index++];
+            }
+
+            public int NextInt(int minInclusive, int maxExclusive)
+            {
+                throw new NotSupportedException();
+            }
+
+            public double NextDouble(double minInclusive, double maxExclusive)
+            {
+                return minInclusive + ((maxExclusive - minInclusive) * NextUnitDouble());
             }
         }
 
