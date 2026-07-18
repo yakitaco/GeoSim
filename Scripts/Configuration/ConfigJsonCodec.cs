@@ -40,7 +40,9 @@ namespace GeoSim.Configuration
                 || config.Simulation == null
                 || config.Geography == null
                 || config.Geography.ReferenceOrigin == null
-                || config.Rendering == null)
+                || config.Rendering == null
+                || config.Tracking == null
+                || config.Communication == null)
             {
                 throw new ArgumentException("All configuration sections and the reference origin are required.", nameof(config));
             }
@@ -135,6 +137,10 @@ namespace GeoSim.Configuration
                 AppendSensors(builder, config.Sensors);
             }
 
+            builder.Append(",\"tracking\":");
+            AppendTracking(builder, config.Tracking);
+            builder.Append(",\"communication\":");
+            AppendCommunication(builder, config.Communication);
             builder.Append('}');
             return builder.ToString();
         }
@@ -184,6 +190,8 @@ namespace GeoSim.Configuration
             config.Scenario = ReadScenario(root, config.Scenario, issues);
             config.Movement = ReadMovement(root, config.Movement, issues);
             config.Sensors = ReadSensors(root, config.Sensors, issues);
+            config.Tracking = ReadTracking(root, config.Tracking, issues);
+            config.Communication = ReadCommunication(root, config.Communication, issues);
             return new ConfigDecodeResult(config, unknownKeys.AsReadOnly(), issues.AsReadOnly());
         }
 
@@ -234,6 +242,161 @@ namespace GeoSim.Configuration
                 MaximumWaypointsPerProfile = ReadInt(section, "maximumWaypointsPerProfile", "movement.maximumWaypointsPerProfile", defaults.MaximumWaypointsPerProfile, issues),
                 MaximumProfileDurationTicks = ReadLong(section, "maximumProfileDurationTicks", "movement.maximumProfileDurationTicks", defaults.MaximumProfileDurationTicks, issues)
             };
+        }
+
+        private static TrackingConfig ReadTracking(JsonNode root, TrackingConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("tracking", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("tracking", "config.section.invalid", "The tracking section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "tracking", TrackingKeys, null, issues);
+            return new TrackingConfig
+            {
+                AssociationDistanceMeters = ReadDouble(section, "associationDistanceMeters", "tracking.associationDistanceMeters", defaults.AssociationDistanceMeters, issues),
+                AssociationMaximumAgeTicks = ReadInt(section, "associationMaximumAgeTicks", "tracking.associationMaximumAgeTicks", defaults.AssociationMaximumAgeTicks, issues),
+                ActivationObservationCount = ReadInt(section, "activationObservationCount", "tracking.activationObservationCount", defaults.ActivationObservationCount, issues),
+                ActivationWindowTicks = ReadInt(section, "activationWindowTicks", "tracking.activationWindowTicks", defaults.ActivationWindowTicks, issues),
+                CoastAfterTicks = ReadInt(section, "coastAfterTicks", "tracking.coastAfterTicks", defaults.CoastAfterTicks, issues),
+                LostAfterTicks = ReadInt(section, "lostAfterTicks", "tracking.lostAfterTicks", defaults.LostAfterTicks, issues),
+                ReacquireWindowTicks = ReadInt(section, "reacquireWindowTicks", "tracking.reacquireWindowTicks", defaults.ReacquireWindowTicks, issues),
+                ArchiveAfterTicks = ReadInt(section, "archiveAfterTicks", "tracking.archiveAfterTicks", defaults.ArchiveAfterTicks, issues),
+                ClosedRetentionTicks = ReadInt(section, "closedRetentionTicks", "tracking.closedRetentionTicks", defaults.ClosedRetentionTicks, issues),
+                SmoothingAlpha = ReadDouble(section, "smoothingAlpha", "tracking.smoothingAlpha", defaults.SmoothingAlpha, issues),
+                MotionChangeThresholdMeters = ReadDouble(section, "motionChangeThresholdMeters", "tracking.motionChangeThresholdMeters", defaults.MotionChangeThresholdMeters, issues),
+                ConfidenceGain = ReadDouble(section, "confidenceGain", "tracking.confidenceGain", defaults.ConfidenceGain, issues),
+                ConfidenceDecayPerTick = ReadDouble(section, "confidenceDecayPerTick", "tracking.confidenceDecayPerTick", defaults.ConfidenceDecayPerTick, issues),
+                LostConfidenceMaximum = ReadDouble(section, "lostConfidenceMaximum", "tracking.lostConfidenceMaximum", defaults.LostConfidenceMaximum, issues),
+                MeasurementUncertaintyFloorMeters = ReadDouble(section, "measurementUncertaintyFloorMeters", "tracking.measurementUncertaintyFloorMeters", defaults.MeasurementUncertaintyFloorMeters, issues),
+                UncertaintyGrowthMetersPerTick = ReadDouble(section, "uncertaintyGrowthMetersPerTick", "tracking.uncertaintyGrowthMetersPerTick", defaults.UncertaintyGrowthMetersPerTick, issues),
+                UncertaintyMaximumMeters = ReadDouble(section, "uncertaintyMaximumMeters", "tracking.uncertaintyMaximumMeters", defaults.UncertaintyMaximumMeters, issues),
+                ObservationBufferCapacity = ReadInt(section, "observationBufferCapacity", "tracking.observationBufferCapacity", defaults.ObservationBufferCapacity, issues),
+                TotalObservationBufferCapacity = ReadInt(section, "totalObservationBufferCapacity", "tracking.totalObservationBufferCapacity", defaults.TotalObservationBufferCapacity, issues),
+                ObservationInboxCapacity = ReadInt(section, "observationInboxCapacity", "tracking.observationInboxCapacity", defaults.ObservationInboxCapacity, issues),
+                ObservationDedupCapacity = ReadInt(section, "observationDedupCapacity", "tracking.observationDedupCapacity", defaults.ObservationDedupCapacity, issues),
+                ObservationDedupWindowTicks = ReadInt(section, "observationDedupWindowTicks", "tracking.observationDedupWindowTicks", defaults.ObservationDedupWindowTicks, issues),
+                ObservationRetentionTicks = ReadInt(section, "observationRetentionTicks", "tracking.observationRetentionTicks", defaults.ObservationRetentionTicks, issues),
+                GlobalTrackCapacity = ReadInt(section, "globalTrackCapacity", "tracking.globalTrackCapacity", defaults.GlobalTrackCapacity, issues)
+            };
+        }
+
+        private static CommunicationConfig ReadCommunication(
+            JsonNode root,
+            CommunicationConfig defaults,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("communication", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("communication", "config.section.invalid", "The communication section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "communication", CommunicationKeys, null, issues);
+            string delayModeText = ReadString(
+                section,
+                "delayMode",
+                "communication.delayMode",
+                defaults.DelayMode.ToString(),
+                issues);
+            CommunicationDelayMode delayMode;
+            if (!Enum.TryParse(delayModeText, false, out delayMode)
+                || !Enum.IsDefined(typeof(CommunicationDelayMode), delayMode))
+            {
+                delayMode = (CommunicationDelayMode)(-1);
+            }
+
+            return new CommunicationConfig
+            {
+                DelayMode = delayMode,
+                DefaultDelayTicks = ReadInt(section, "defaultDelayTicks", "communication.defaultDelayTicks", defaults.DefaultDelayTicks, issues),
+                MinimumDelayTicks = ReadInt(section, "minimumDelayTicks", "communication.minimumDelayTicks", defaults.MinimumDelayTicks, issues),
+                MaximumDelayTicks = ReadInt(section, "maximumDelayTicks", "communication.maximumDelayTicks", defaults.MaximumDelayTicks, issues),
+                LossProbability = ReadDouble(section, "lossProbability", "communication.lossProbability", defaults.LossProbability, issues),
+                DuplicateProbability = ReadDouble(section, "duplicateProbability", "communication.duplicateProbability", defaults.DuplicateProbability, issues),
+                MessageTtlTicks = ReadInt(section, "messageTtlTicks", "communication.messageTtlTicks", defaults.MessageTtlTicks, issues),
+                MaxQueuedTicks = ReadInt(section, "maxQueuedTicks", "communication.maxQueuedTicks", defaults.MaxQueuedTicks, issues),
+                QueueCapacity = ReadInt(section, "queueCapacity", "communication.queueCapacity", defaults.QueueCapacity, issues),
+                DeduplicationCapacity = ReadInt(section, "deduplicationCapacity", "communication.deduplicationCapacity", defaults.DeduplicationCapacity, issues),
+                DeduplicationWindowTicks = ReadInt(section, "deduplicationWindowTicks", "communication.deduplicationWindowTicks", defaults.DeduplicationWindowTicks, issues),
+                MaxMessageBytes = ReadInt(section, "maxMessageBytes", "communication.maxMessageBytes", defaults.MaxMessageBytes, issues),
+                TrackReportPeriodTicks = ReadInt(section, "trackReportPeriodTicks", "communication.trackReportPeriodTicks", defaults.TrackReportPeriodTicks, issues),
+                Links = ReadCommunicationLinks(section, defaults.Links, issues),
+                StaleAfterTicks = ReadInt(section, "staleAfterTicks", "communication.staleAfterTicks", defaults.StaleAfterTicks, issues)
+            };
+        }
+
+        private static List<CommunicationLinkConfig> ReadCommunicationLinks(
+            JsonNode communication,
+            IList<CommunicationLinkConfig> defaults,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode array;
+            if (!communication.ObjectValue.TryGetValue("links", out array))
+            {
+                issues.Add(Issue("communication.links", "config.value.missing", "Communication links were replaced with their default."));
+                return CopyCommunicationLinks(defaults);
+            }
+
+            if (array.Kind != JsonKind.Array)
+            {
+                issues.Add(Issue("communication.links", "config.value.invalidType", "Communication links must be an array and were replaced with their default."));
+                return CopyCommunicationLinks(defaults);
+            }
+
+            var links = new List<CommunicationLinkConfig>();
+            for (int index = 0; index < array.ArrayValue.Count; index++)
+            {
+                JsonNode link = array.ArrayValue[index];
+                string path = "communication.links[" + index + "]";
+                if (link.Kind != JsonKind.Object)
+                {
+                    issues.Add(Issue(path, "config.value.invalidType", "Each communication link must be an object."));
+                    return CopyCommunicationLinks(defaults);
+                }
+
+                CollectUnknown(link, path, CommunicationLinkKeys, null, issues);
+                string stateText = ReadString(link, "connectionState", path + ".connectionState", "Connected", issues);
+                CommunicationConnectionState state;
+                if (!Enum.TryParse(stateText, false, out state)
+                    || !Enum.IsDefined(typeof(CommunicationConnectionState), state))
+                {
+                    state = (CommunicationConnectionState)(-1);
+                }
+
+                links.Add(new CommunicationLinkConfig
+                {
+                    SourceFacilityInstanceKey = ReadString(link, "sourceFacilityInstanceKey", path + ".sourceFacilityInstanceKey", string.Empty, issues),
+                    DestinationFacilityInstanceKey = ReadString(link, "destinationFacilityInstanceKey", path + ".destinationFacilityInstanceKey", string.Empty, issues),
+                    ConnectionState = state
+                });
+            }
+
+            return links;
+        }
+
+        private static List<CommunicationLinkConfig> CopyCommunicationLinks(IList<CommunicationLinkConfig> links)
+        {
+            var result = new List<CommunicationLinkConfig>();
+            foreach (CommunicationLinkConfig link in links)
+            {
+                result.Add(link == null ? null : link.Copy());
+            }
+
+            return result;
         }
 
         private static SensorsConfig ReadSensors(JsonNode root, SensorsConfig defaults, IList<ConfigIssue> issues)
@@ -1040,6 +1203,118 @@ namespace GeoSim.Configuration
             builder.Append("}}");
         }
 
+        private static void AppendTracking(StringBuilder builder, TrackingConfig config)
+        {
+            builder.Append("{\"associationDistanceMeters\":");
+            AppendNumber(builder, config.AssociationDistanceMeters);
+            builder.Append(",\"associationMaximumAgeTicks\":");
+            builder.Append(config.AssociationMaximumAgeTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"activationObservationCount\":");
+            builder.Append(config.ActivationObservationCount.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"activationWindowTicks\":");
+            builder.Append(config.ActivationWindowTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"coastAfterTicks\":");
+            builder.Append(config.CoastAfterTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"lostAfterTicks\":");
+            builder.Append(config.LostAfterTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"reacquireWindowTicks\":");
+            builder.Append(config.ReacquireWindowTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"archiveAfterTicks\":");
+            builder.Append(config.ArchiveAfterTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"closedRetentionTicks\":");
+            builder.Append(config.ClosedRetentionTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"smoothingAlpha\":");
+            AppendNumber(builder, config.SmoothingAlpha);
+            builder.Append(",\"motionChangeThresholdMeters\":");
+            AppendNumber(builder, config.MotionChangeThresholdMeters);
+            builder.Append(",\"confidenceGain\":");
+            AppendNumber(builder, config.ConfidenceGain);
+            builder.Append(",\"confidenceDecayPerTick\":");
+            AppendNumber(builder, config.ConfidenceDecayPerTick);
+            builder.Append(",\"lostConfidenceMaximum\":");
+            AppendNumber(builder, config.LostConfidenceMaximum);
+            builder.Append(",\"measurementUncertaintyFloorMeters\":");
+            AppendNumber(builder, config.MeasurementUncertaintyFloorMeters);
+            builder.Append(",\"uncertaintyGrowthMetersPerTick\":");
+            AppendNumber(builder, config.UncertaintyGrowthMetersPerTick);
+            builder.Append(",\"uncertaintyMaximumMeters\":");
+            AppendNumber(builder, config.UncertaintyMaximumMeters);
+            builder.Append(",\"observationBufferCapacity\":");
+            builder.Append(config.ObservationBufferCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"totalObservationBufferCapacity\":");
+            builder.Append(config.TotalObservationBufferCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"observationInboxCapacity\":");
+            builder.Append(config.ObservationInboxCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"observationDedupCapacity\":");
+            builder.Append(config.ObservationDedupCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"observationDedupWindowTicks\":");
+            builder.Append(config.ObservationDedupWindowTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"observationRetentionTicks\":");
+            builder.Append(config.ObservationRetentionTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"globalTrackCapacity\":");
+            builder.Append(config.GlobalTrackCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append('}');
+        }
+
+        private static void AppendCommunication(StringBuilder builder, CommunicationConfig config)
+        {
+            builder.Append("{\"delayMode\":");
+            AppendJsonString(builder, config.DelayMode.ToString());
+            builder.Append(",\"defaultDelayTicks\":");
+            builder.Append(config.DefaultDelayTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"minimumDelayTicks\":");
+            builder.Append(config.MinimumDelayTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"maximumDelayTicks\":");
+            builder.Append(config.MaximumDelayTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"lossProbability\":");
+            AppendNumber(builder, config.LossProbability);
+            builder.Append(",\"duplicateProbability\":");
+            AppendNumber(builder, config.DuplicateProbability);
+            builder.Append(",\"messageTtlTicks\":");
+            builder.Append(config.MessageTtlTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"maxQueuedTicks\":");
+            builder.Append(config.MaxQueuedTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"queueCapacity\":");
+            builder.Append(config.QueueCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"deduplicationCapacity\":");
+            builder.Append(config.DeduplicationCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"deduplicationWindowTicks\":");
+            builder.Append(config.DeduplicationWindowTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"maxMessageBytes\":");
+            builder.Append(config.MaxMessageBytes.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"trackReportPeriodTicks\":");
+            builder.Append(config.TrackReportPeriodTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"links\":[");
+            for (int index = 0; index < config.Links.Count; index++)
+            {
+                CommunicationLinkConfig link = config.Links[index];
+                if (link == null
+                    || link.SourceFacilityInstanceKey == null
+                    || link.DestinationFacilityInstanceKey == null
+                    || !Enum.IsDefined(typeof(CommunicationConnectionState), link.ConnectionState))
+                {
+                    throw new ArgumentException("Communication link values are required.", nameof(config));
+                }
+
+                if (index > 0)
+                {
+                    builder.Append(',');
+                }
+
+                builder.Append("{\"sourceFacilityInstanceKey\":");
+                AppendJsonString(builder, link.SourceFacilityInstanceKey);
+                builder.Append(",\"destinationFacilityInstanceKey\":");
+                AppendJsonString(builder, link.DestinationFacilityInstanceKey);
+                builder.Append(",\"connectionState\":");
+                AppendJsonString(builder, link.ConnectionState.ToString());
+                builder.Append('}');
+            }
+
+            builder.Append("],\"staleAfterTicks\":");
+            builder.Append(config.StaleAfterTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append('}');
+        }
+
         private static void AppendNumber(StringBuilder builder, double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value))
@@ -1089,7 +1364,7 @@ namespace GeoSim.Configuration
 
         private static readonly HashSet<string> RootKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement", "sensors"
+            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement", "sensors", "tracking", "communication"
         };
         private static readonly HashSet<string> GeneralKeys = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -1157,6 +1432,26 @@ namespace GeoSim.Configuration
         private static readonly HashSet<string> RadarSensorInstanceKeys = new HashSet<string>(StringComparer.Ordinal)
         {
             "enabled", "sensorId", "facilityInstanceKey"
+        };
+        private static readonly HashSet<string> TrackingKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "associationDistanceMeters", "associationMaximumAgeTicks", "activationObservationCount", "activationWindowTicks",
+            "coastAfterTicks", "lostAfterTicks", "reacquireWindowTicks", "archiveAfterTicks", "closedRetentionTicks",
+            "smoothingAlpha", "motionChangeThresholdMeters", "confidenceGain", "confidenceDecayPerTick",
+            "lostConfidenceMaximum", "measurementUncertaintyFloorMeters", "uncertaintyGrowthMetersPerTick",
+            "uncertaintyMaximumMeters", "observationBufferCapacity", "totalObservationBufferCapacity",
+            "observationInboxCapacity", "observationDedupCapacity", "observationDedupWindowTicks",
+            "observationRetentionTicks", "globalTrackCapacity"
+        };
+        private static readonly HashSet<string> CommunicationKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "delayMode", "defaultDelayTicks", "minimumDelayTicks", "maximumDelayTicks", "lossProbability",
+            "duplicateProbability", "messageTtlTicks", "maxQueuedTicks", "queueCapacity", "deduplicationCapacity",
+            "deduplicationWindowTicks", "maxMessageBytes", "trackReportPeriodTicks", "links", "staleAfterTicks"
+        };
+        private static readonly HashSet<string> CommunicationLinkKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "sourceFacilityInstanceKey", "destinationFacilityInstanceKey", "connectionState"
         };
 
         internal sealed class ConfigDecodeResult

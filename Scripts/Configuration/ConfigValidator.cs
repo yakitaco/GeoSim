@@ -36,9 +36,13 @@ namespace GeoSim.Configuration
             var issues = new List<ConfigIssue>();
             bool isValid = true;
 
-            if (normalized.SchemaVersion != 1)
+            if (normalized.SchemaVersion != ConfigMigration.CurrentSchemaVersion)
             {
-                AddError(issues, "schemaVersion", "config.version.unsupported", "Only schema version 1 is supported.");
+                AddError(
+                    issues,
+                    "schemaVersion",
+                    "config.version.unsupported",
+                    "Only schema version " + ConfigMigration.CurrentSchemaVersion + " is supported.");
                 normalized.SchemaVersion = defaults.SchemaVersion;
                 isValid = false;
             }
@@ -121,6 +125,22 @@ namespace GeoSim.Configuration
             SensorsConfig sensors = normalized.Sensors;
             ValidateSensors(ref sensors, defaults.Sensors, issues, ref isValid);
             normalized.Sensors = sensors;
+            if (normalized.Tracking == null)
+            {
+                normalized.Tracking = defaults.Tracking.Copy();
+            }
+
+            TrackingConfig tracking = normalized.Tracking;
+            ValidateTracking(ref tracking, defaults.Tracking, issues, ref isValid);
+            normalized.Tracking = tracking;
+            if (normalized.Communication == null)
+            {
+                normalized.Communication = defaults.Communication.Copy();
+            }
+
+            CommunicationConfig communication = normalized.Communication;
+            ValidateCommunication(ref communication, defaults.Communication, issues, ref isValid);
+            normalized.Communication = communication;
             return new ConfigValidationResult(normalized, isValid, issues);
         }
 
@@ -244,6 +264,111 @@ namespace GeoSim.Configuration
             if (!valid)
             {
                 AddWarning(issues, "sensors.radar", "config.section.invalid", "The sensor settings were replaced with defaults.");
+                config = defaults.Copy();
+                isValid = false;
+            }
+        }
+
+        private static void ValidateTracking(
+            ref TrackingConfig config,
+            TrackingConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            bool valid = config != null
+                && IsInRange(config.AssociationDistanceMeters, 1.0, 500000.0)
+                && config.AssociationMaximumAgeTicks >= 1 && config.AssociationMaximumAgeTicks <= 36000
+                && config.ActivationObservationCount >= 1 && config.ActivationObservationCount <= 16
+                && config.ActivationWindowTicks >= 1 && config.ActivationWindowTicks <= 36000
+                && config.CoastAfterTicks >= 1 && config.CoastAfterTicks <= 36000
+                && config.LostAfterTicks > config.CoastAfterTicks && config.LostAfterTicks <= 72000
+                && config.ReacquireWindowTicks >= config.LostAfterTicks && config.ReacquireWindowTicks <= 144000
+                && config.ArchiveAfterTicks >= config.ReacquireWindowTicks && config.ArchiveAfterTicks <= 1000000
+                && config.ClosedRetentionTicks >= 1 && config.ClosedRetentionTicks <= 1000000
+                && IsInRange(config.SmoothingAlpha, 0.0, 1.0)
+                && IsInRange(config.MotionChangeThresholdMeters, 0.0, 100000.0)
+                && IsInRange(config.ConfidenceGain, 0.0, 1.0)
+                && IsInRange(config.ConfidenceDecayPerTick, 0.0, 1.0)
+                && IsInRange(config.LostConfidenceMaximum, 0.0, 1.0)
+                && IsInRange(config.MeasurementUncertaintyFloorMeters, 0.0, 100000.0)
+                && IsInRange(config.UncertaintyGrowthMetersPerTick, 0.0, 100000.0)
+                && IsFinite(config.UncertaintyMaximumMeters)
+                && config.UncertaintyMaximumMeters >= config.MeasurementUncertaintyFloorMeters
+                && config.ObservationBufferCapacity >= 1 && config.ObservationBufferCapacity <= 4096
+                && config.TotalObservationBufferCapacity >= config.ObservationBufferCapacity
+                && config.TotalObservationBufferCapacity <= 10000000
+                && config.ObservationInboxCapacity >= 1 && config.ObservationInboxCapacity <= 1000000
+                && config.ObservationDedupCapacity >= 1 && config.ObservationDedupCapacity <= 1000000
+                && config.ObservationRetentionTicks >= 1 && config.ObservationRetentionTicks <= 1000000
+                && config.ObservationDedupWindowTicks >= config.ObservationRetentionTicks
+                && config.ObservationDedupWindowTicks <= 1000000
+                && config.GlobalTrackCapacity >= 1 && config.GlobalTrackCapacity <= 100000;
+            if (!valid)
+            {
+                AddWarning(issues, "tracking", "config.section.invalid", "The tracking settings were replaced with defaults.");
+                config = defaults.Copy();
+                isValid = false;
+            }
+        }
+
+        private static void ValidateCommunication(
+            ref CommunicationConfig config,
+            CommunicationConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            bool valid = config != null
+                && Enum.IsDefined(typeof(CommunicationDelayMode), config.DelayMode)
+                && config.DefaultDelayTicks >= 0 && config.DefaultDelayTicks <= 36000
+                && config.MinimumDelayTicks >= 0
+                && config.MinimumDelayTicks <= config.DefaultDelayTicks
+                && config.DefaultDelayTicks <= config.MaximumDelayTicks
+                && config.MaximumDelayTicks <= 36000
+                && IsInRange(config.LossProbability, 0.0, 1.0)
+                && IsInRange(config.DuplicateProbability, 0.0, 1.0)
+                && config.MessageTtlTicks >= 1 && config.MessageTtlTicks <= 1000000
+                && config.MaxQueuedTicks >= 1 && config.MaxQueuedTicks <= config.MessageTtlTicks
+                && config.DefaultDelayTicks <= config.MessageTtlTicks
+                && config.MaximumDelayTicks <= config.MessageTtlTicks
+                && config.QueueCapacity >= 1 && config.QueueCapacity <= 100000
+                && config.DeduplicationCapacity >= 1 && config.DeduplicationCapacity <= 1000000
+                && config.DeduplicationWindowTicks >= config.MessageTtlTicks
+                && config.DeduplicationWindowTicks <= 1000000
+                && config.MaxMessageBytes >= 256 && config.MaxMessageBytes <= 1048576
+                && config.TrackReportPeriodTicks >= 1 && config.TrackReportPeriodTicks <= 36000
+                && config.StaleAfterTicks >= 1 && config.StaleAfterTicks <= 100000
+                && config.Links != null;
+
+            if (valid)
+            {
+                var linkKeys = new HashSet<string>(StringComparer.Ordinal);
+                for (int index = 0; index < config.Links.Count; index++)
+                {
+                    CommunicationLinkConfig link = config.Links[index];
+                    if (link == null
+                        || !IsStableIdentifier(link.SourceFacilityInstanceKey)
+                        || !IsStableIdentifier(link.DestinationFacilityInstanceKey)
+                        || string.Equals(
+                            link.SourceFacilityInstanceKey,
+                            link.DestinationFacilityInstanceKey,
+                            StringComparison.Ordinal)
+                        || !Enum.IsDefined(typeof(CommunicationConnectionState), link.ConnectionState)
+                        || !linkKeys.Add(link.SourceFacilityInstanceKey + "\u001f" + link.DestinationFacilityInstanceKey))
+                    {
+                        valid = false;
+                        AddWarning(
+                            issues,
+                            "communication.links[" + index + "]",
+                            "config.value.invalid",
+                            "Communication links require unique, distinct, valid Facility instance keys and a supported state.");
+                        break;
+                    }
+                }
+            }
+
+            if (!valid)
+            {
+                AddWarning(issues, "communication", "config.section.invalid", "The communication settings were replaced with defaults.");
                 config = defaults.Copy();
                 isValid = false;
             }

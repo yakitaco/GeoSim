@@ -124,7 +124,7 @@ namespace GeoSim.Configuration
             issues.AddRange(migration.Issues);
             if (!migration.IsSuccess)
             {
-                ConfigLoadStatus status = parsed.SchemaVersion > 1
+                ConfigLoadStatus status = parsed.SchemaVersion > ConfigMigration.CurrentSchemaVersion
                     ? ConfigLoadStatus.UnsupportedVersion
                     : ConfigLoadStatus.RecoveredWithDefaults;
                 return RecoveredDefaults(issues, status, false);
@@ -132,12 +132,14 @@ namespace GeoSim.Configuration
 
             ConfigValidationResult validated = _validator.ValidateAndNormalize(migration.Config);
             issues.AddRange(validated.Issues);
-            bool sensorConfigurationFailed = HasBlockingSensorIssue(issues);
+            bool sensorConfigurationFailed = HasBlockingSectionIssue(issues, "sensors");
+            bool trackingConfigurationFailed = HasBlockingSectionIssue(issues, "tracking")
+                || HasBlockingSectionIssue(issues, "communication");
             bool recovered = issues.Count > 0 || !validated.IsValid || migration.IsMigrated;
-            bool canStart = !sensorConfigurationFailed;
+            bool canStart = !sensorConfigurationFailed && !trackingConfigurationFailed;
             return new ConfigLoadResult(
                 validated.NormalizedConfig,
-                sensorConfigurationFailed
+                sensorConfigurationFailed || trackingConfigurationFailed
                     ? ConfigLoadStatus.Failed
                     : recovered ? ConfigLoadStatus.RecoveredWithDefaults : ConfigLoadStatus.Loaded,
                 canStart,
@@ -148,11 +150,11 @@ namespace GeoSim.Configuration
                 issues);
         }
 
-        private static bool HasBlockingSensorIssue(IEnumerable<ConfigIssue> issues)
+        private static bool HasBlockingSectionIssue(IEnumerable<ConfigIssue> issues, string section)
         {
             foreach (ConfigIssue issue in issues)
             {
-                if (!issue.KeyPath.StartsWith("sensors", StringComparison.Ordinal))
+                if (!issue.KeyPath.StartsWith(section, StringComparison.Ordinal))
                 {
                     continue;
                 }

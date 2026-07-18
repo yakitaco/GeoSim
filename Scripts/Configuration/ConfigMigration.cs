@@ -7,6 +7,9 @@ namespace GeoSim.Configuration
     /// </summary>
     public sealed class ConfigMigration
     {
+        /// <summary>Gets the newest supported configuration schema.</summary>
+        public const int CurrentSchemaVersion = 3;
+
         /// <summary>
         /// Migrates a configuration to the current schema version.
         /// </summary>
@@ -19,12 +22,56 @@ namespace GeoSim.Configuration
                 return Failure(0, "A configuration document is required.");
             }
 
-            if (source.SchemaVersion == 1)
+            if (source.SchemaVersion < 1 || source.SchemaVersion > CurrentSchemaVersion)
             {
-                return new ConfigMigrationResult(source.Copy(), 1, 1, true, false, new List<ConfigIssue>());
+                return Failure(source.SchemaVersion, "No migration path is defined for this schema version.");
             }
 
-            return Failure(source.SchemaVersion, "No migration path is defined for this schema version.");
+            var config = source.Copy();
+            bool migrated = false;
+            var issues = new List<ConfigIssue>();
+            GeoSimConfig defaults = new GeoSimDefaultConfig().CreateDefaults();
+            while (config.SchemaVersion < CurrentSchemaVersion)
+            {
+                if (config.SchemaVersion == 1)
+                {
+                    if (config.Sensors == null)
+                    {
+                        config.Sensors = defaults.Sensors.Copy();
+                    }
+
+                    config.SchemaVersion = 2;
+                    migrated = true;
+                    continue;
+                }
+
+                if (config.SchemaVersion == 2)
+                {
+                    if (config.Tracking == null)
+                    {
+                        config.Tracking = defaults.Tracking.Copy();
+                    }
+
+                    if (config.Communication == null)
+                    {
+                        config.Communication = defaults.Communication.Copy();
+                    }
+
+                    config.SchemaVersion = 3;
+                    migrated = true;
+                    continue;
+                }
+
+                return Failure(source.SchemaVersion, "No migration path is defined for this schema version.");
+            }
+
+            return new ConfigMigrationResult(
+                config,
+                source.SchemaVersion,
+                CurrentSchemaVersion,
+                true,
+                migrated,
+                issues);
         }
 
         private static ConfigMigrationResult Failure(int sourceVersion, string message)
@@ -37,7 +84,7 @@ namespace GeoSim.Configuration
                     ConfigIssueSeverity.Error,
                     message)
             };
-            return new ConfigMigrationResult(null, sourceVersion, 1, false, false, issues);
+            return new ConfigMigrationResult(null, sourceVersion, CurrentSchemaVersion, false, false, issues);
         }
     }
 }

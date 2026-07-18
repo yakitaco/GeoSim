@@ -6,12 +6,15 @@ using GeoSim.Domain.Entities;
 using GeoSim.Domain.Scenario;
 using GeoSim.Domain.Sensors;
 using GeoSim.Environment;
+using GeoSim.Environment.Communication;
+using GeoSim.Environment.Tracking;
 using GeoSim.Geography;
 using GeoSim.UnityAdapters.Configuration;
 using GeoSim.UnityAdapters.Rendering;
 using GeoSim.UnityAdapters.Scenario;
 using GeoSim.UnityAdapters.Sensors;
 using UnityEngine;
+using EntityId = GeoSim.Core.EntityId;
 
 namespace GeoSim.UnityAdapters.Bootstrap
 {
@@ -28,6 +31,7 @@ namespace GeoSim.UnityAdapters.Bootstrap
         private EntityFactory _entityFactory;
         private ScenarioSpawner _scenarioSpawner;
         private ScenarioRunController _scenarioRunController;
+        private TrackingCommunicationRuntime _trackingRuntime;
         private TerrainVisualAdapter _terrainVisualAdapter;
         private EntityVisualAdapter _entityVisualAdapter;
         private SubscriptionToken _entityLifecycleSubscription;
@@ -53,6 +57,9 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
         /// <summary>Gets the selected Scenario run controller, when Scenario mode is enabled.</summary>
         public ScenarioRunController ScenarioRunController { get { return _scenarioRunController; } }
+
+        /// <summary>Gets the central estimate-only Track feed when tracking services are configured.</summary>
+        public ITrackFeed TrackFeed { get { return _trackingRuntime == null ? null : _trackingRuntime.FusionService; } }
 
         private void Awake()
         {
@@ -310,6 +317,7 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 _world.Loop.RegisterSystem(new ObservationErrorSystem(
                     radarScanQuerySystem,
                     new ObservationErrorModel(new GeodesicCalculator())));
+                ConfigureTrackingCommunication(effectiveConfig, scenarioDefinition, _scenarioSpawner);
                 _world.Start();
             }
             catch (Exception exception)
@@ -385,6 +393,7 @@ namespace GeoSim.UnityAdapters.Bootstrap
             _entityFactory = null;
             _scenarioSpawner = null;
             _scenarioRunController = null;
+            _trackingRuntime = null;
             _terrainService = null;
             GeoReference = null;
             RenderCoordinateAdapter = null;
@@ -424,6 +433,127 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 CreateBootstrapFloor = !terrainEnabled && source.CreateBootstrapFloor,
                 BootstrapFloorSizeMeters = source.BootstrapFloorSizeMeters
             };
+        }
+
+        private void ConfigureTrackingCommunication(
+            GeoSimConfig config,
+            ScenarioDefinition scenarioDefinition,
+            ScenarioSpawner scenarioSpawner)
+        {
+            bool hasConfiguredSensors = config.Sensors != null
+                && config.Sensors.RadarInstances != null
+                && config.Sensors.RadarInstances.Count > 0;
+            bool hasConfiguredLinks = config.Communication != null
+                && config.Communication.Links != null
+                && config.Communication.Links.Count > 0;
+            if (!hasConfiguredSensors && !hasConfiguredLinks)
+            {
+                return;
+            }
+
+            if (scenarioDefinition == null || scenarioSpawner == null)
+            {
+                throw new InvalidOperationException("Tracking and communication settings require an enabled Scenario.");
+            }
+
+            var facilityEndpoints = new List<EntityId>();
+            var commandCenters = new List<EntityId>();
+            foreach (SimEntity entity in scenarioSpawner.GetEntitiesSnapshot())
+            {
+                if (!(entity is FacilityEntity))
+                {
+                    continue;
+                }
+
+                facilityEndpoints.Add(entity.Id);
+                if (entity.Kind == EntityKind.CommandCenterFacility)
+                {
+                    commandCenters.Add(entity.Id);
+                }
+            }
+
+            if (commandCenters.Count != 1)
+            {
+                throw new InvalidOperationException(
+                    "Tracking and communication require exactly one tick-zero CommandCenterFacility.");
+            }
+
+            var sensorBindings = new List<SensorTrackingBinding>();
+            if (config.Sensors != null && config.Sensors.RadarInstances != null)
+            {
+                var orderedSensors = new List<RadarSensorInstanceConfig>(config.Sensors.RadarInstances);
+                orderedSensors.Sort((left, right) => string.CompareOrdinal(left.SensorId, right.SensorId));
+                foreach (RadarSensorInstanceConfig instance in orderedSensors)
+                {
+                    EntityId facilityId;
+                    SimEntity facility;
+                    if (!scenarioSpawner.TryGetEntityId(instance.FacilityInstanceKey, out facilityId)
+                        || !scenarioSpawner.TryGetEntity(instance.FacilityInstanceKey, out facility)
+                        || !(facility is FacilityEntity))
+                    {
+                        throw new InvalidOperationException(
+                            "Sensor " + instance.SensorId + " does not resolve to a tick-zero reporting Facility.");
+                    }
+
+                    sensorBindings.Add(new SensorTrackingBinding(
+                        new SensorId(instance.SensorId),
+                        facilityId,
+                        config.Sensors.Radar.RangeErrorMaxMeters,
+                        config.Sensors.Radar.BearingErrorMaxDegrees,
+                        config.Sensors.Radar.ElevationErrorMaxDegrees));
+                }
+            }
+
+            var linkBindings = new List<CommunicationLinkBinding>();
+            if (config.Communication != null && config.Communication.Links != null)
+            {
+                foreach (CommunicationLinkConfig link in config.Communication.Links)
+                {
+                    EntityId sourceFacilityId;
+                    EntityId destinationFacilityId;
+                    SimEntity sourceFacility;
+                    SimEntity destinationFacility;
+                    if (!scenarioSpawner.TryGetEntityId(link.SourceFacilityInstanceKey, out sourceFacilityId)
+                        || !scenarioSpawner.TryGetEntity(link.SourceFacilityInstanceKey, out sourceFacility)
+                        || !(sourceFacility is FacilityEntity)
+                        || !scenarioSpawner.TryGetEntityId(link.DestinationFacilityInstanceKey, out destinationFacilityId)
+                        || !scenarioSpawner.TryGetEntity(link.DestinationFacilityInstanceKey, out destinationFacility)
+                        || !(destinationFacility is FacilityEntity))
+                    {
+                        _world.Logger.Log(
+                            SimulationLogLevel.Warning,
+                            SimulationLogCategory.ConfigurationError,
+                            nameof(GeoSimBootstrap),
+                            "communication.link.endpoint.unresolved",
+                            "A configured communication link was disabled because an endpoint did not resolve to a tick-zero Facility.");
+                        continue;
+                    }
+
+                    linkBindings.Add(new CommunicationLinkBinding(
+                        sourceFacilityId,
+                        destinationFacilityId,
+                        link.ConnectionState));
+                }
+            }
+
+            _trackingRuntime = new TrackingCommunicationRuntime(
+                _world,
+                config,
+                commandCenters[0],
+                facilityEndpoints,
+                linkBindings,
+                sensorBindings,
+                new GeodesicCalculator());
+            try
+            {
+                _world.RegisterService(_trackingRuntime);
+            }
+            catch
+            {
+                _trackingRuntime.Dispose();
+                _trackingRuntime = null;
+                throw;
+            }
         }
 
         private List<RadarSensor> CreateRadarSensors(

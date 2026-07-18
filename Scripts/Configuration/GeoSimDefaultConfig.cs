@@ -16,7 +16,7 @@ namespace GeoSim.Configuration
         {
             return new GeoSimConfig
             {
-                SchemaVersion = 1,
+                SchemaVersion = ConfigMigration.CurrentSchemaVersion,
                 General = new GeneralConfig
                 {
                     MasterSeed = 1UL,
@@ -114,6 +114,51 @@ namespace GeoSim.Configuration
                         RangeQualityScaleMeters = 120000.0,
                         MaxPendingObservations = 4096
                     }
+                },
+                Tracking = new TrackingConfig
+                {
+                    AssociationDistanceMeters = 20000.0,
+                    AssociationMaximumAgeTicks = 20,
+                    ActivationObservationCount = 2,
+                    ActivationWindowTicks = 30,
+                    CoastAfterTicks = 10,
+                    LostAfterTicks = 50,
+                    ReacquireWindowTicks = 100,
+                    ArchiveAfterTicks = 1000,
+                    ClosedRetentionTicks = 600,
+                    SmoothingAlpha = 0.5,
+                    MotionChangeThresholdMeters = 100.0,
+                    ConfidenceGain = 0.2,
+                    ConfidenceDecayPerTick = 0.02,
+                    LostConfidenceMaximum = 0.25,
+                    MeasurementUncertaintyFloorMeters = 100.0,
+                    UncertaintyGrowthMetersPerTick = 100.0,
+                    UncertaintyMaximumMeters = 100000.0,
+                    ObservationBufferCapacity = 32,
+                    TotalObservationBufferCapacity = 100000,
+                    ObservationInboxCapacity = 8192,
+                    ObservationDedupCapacity = 100000,
+                    ObservationDedupWindowTicks = 1200,
+                    ObservationRetentionTicks = 600,
+                    GlobalTrackCapacity = 4096
+                },
+                Communication = new CommunicationConfig
+                {
+                    DelayMode = CommunicationDelayMode.Fixed,
+                    DefaultDelayTicks = 2,
+                    MinimumDelayTicks = 0,
+                    MaximumDelayTicks = 10,
+                    LossProbability = 0.05,
+                    DuplicateProbability = 0.0,
+                    MessageTtlTicks = 600,
+                    MaxQueuedTicks = 100,
+                    QueueCapacity = 1024,
+                    DeduplicationCapacity = 100000,
+                    DeduplicationWindowTicks = 1200,
+                    MaxMessageBytes = 65536,
+                    TrackReportPeriodTicks = 10,
+                    Links = new List<CommunicationLinkConfig>(),
+                    StaleAfterTicks = 30
                 }
             };
         }

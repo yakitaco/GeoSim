@@ -39,6 +39,12 @@ namespace GeoSim.Configuration
         /// <summary>Gets or sets optional virtual sensor settings.</summary>
         public SensorsConfig Sensors { get; set; }
 
+        /// <summary>Gets or sets bounded game-only Track processing settings.</summary>
+        public TrackingConfig Tracking { get; set; }
+
+        /// <summary>Gets or sets bounded fictional communication settings.</summary>
+        public CommunicationConfig Communication { get; set; }
+
         /// <summary>
         /// Creates a deep copy of this configuration.
         /// </summary>
@@ -56,7 +62,9 @@ namespace GeoSim.Configuration
                 EntityDefaults = EntityDefaults == null ? null : EntityDefaults.Copy(),
                 Scenario = Scenario == null ? null : Scenario.Copy(),
                 Movement = Movement == null ? null : Movement.Copy(),
-                Sensors = Sensors == null ? null : Sensors.Copy()
+                Sensors = Sensors == null ? null : Sensors.Copy(),
+                Tracking = Tracking == null ? null : Tracking.Copy(),
+                Communication = Communication == null ? null : Communication.Copy()
             };
         }
     }

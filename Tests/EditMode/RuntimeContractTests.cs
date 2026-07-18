@@ -248,6 +248,73 @@ namespace GeoSim.Tests.EditMode
         }
 
         [Test]
+        public void TrackingAndCommunicationConfigurationRoundTripAndValidateCrossFields()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            GeoSimConfig source = defaults.CreateDefaults();
+            source.Tracking.SmoothingAlpha = 0.25;
+            source.Tracking.ActivationObservationCount = 4;
+            source.Communication.DelayMode = CommunicationDelayMode.UniformTicks;
+            source.Communication.MinimumDelayTicks = 1;
+            source.Communication.DefaultDelayTicks = 3;
+            source.Communication.MaximumDelayTicks = 8;
+            source.Communication.Links.Add(new CommunicationLinkConfig
+            {
+                SourceFacilityInstanceKey = "radar.site",
+                DestinationFacilityInstanceKey = "command.site",
+                ConnectionState = CommunicationConnectionState.Disconnected
+            });
+
+            var codec = new ConfigJsonCodec(defaults);
+            GeoSimConfig decoded = codec.Deserialize(codec.Serialize(source), out IReadOnlyList<string> unknownKeys);
+            Assert.That(decoded.SchemaVersion, Is.EqualTo(ConfigMigration.CurrentSchemaVersion));
+            Assert.That(decoded.Tracking.SmoothingAlpha, Is.EqualTo(0.25));
+            Assert.That(decoded.Tracking.ActivationObservationCount, Is.EqualTo(4));
+            Assert.That(decoded.Communication.DelayMode, Is.EqualTo(CommunicationDelayMode.UniformTicks));
+            Assert.That(decoded.Communication.Links, Has.Count.EqualTo(1));
+            Assert.That(decoded.Communication.Links[0].ConnectionState, Is.EqualTo(CommunicationConnectionState.Disconnected));
+            Assert.That(unknownKeys, Is.Empty);
+
+            source.Tracking.LostAfterTicks = source.Tracking.CoastAfterTicks;
+            Assert.That(new ConfigValidator(defaults).ValidateAndNormalize(source).IsValid, Is.False);
+
+            source = defaults.CreateDefaults();
+            source.Communication.MaximumDelayTicks = source.Communication.MessageTtlTicks + 1;
+            Assert.That(new ConfigValidator(defaults).ValidateAndNormalize(source).IsValid, Is.False);
+        }
+
+        [Test]
+        public void ConfigurationMigrationPreservesSequentialSensorAndTrackingDefaults()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            var migration = new ConfigMigration();
+            GeoSimConfig versionOne = defaults.CreateDefaults();
+            versionOne.SchemaVersion = 1;
+            versionOne.Sensors = null;
+            versionOne.Tracking = null;
+            versionOne.Communication = null;
+
+            ConfigMigrationResult migratedOne = migration.Migrate(versionOne);
+            Assert.That(migratedOne.IsSuccess, Is.True);
+            Assert.That(migratedOne.IsMigrated, Is.True);
+            Assert.That(migratedOne.Config.SchemaVersion, Is.EqualTo(3));
+            Assert.That(migratedOne.Config.Sensors.Radar, Is.Not.Null);
+            Assert.That(migratedOne.Config.Tracking.GlobalTrackCapacity, Is.EqualTo(4096));
+            Assert.That(migratedOne.Config.Communication.Links, Is.Empty);
+
+            GeoSimConfig versionTwo = defaults.CreateDefaults();
+            versionTwo.SchemaVersion = 2;
+            versionTwo.Communication = null;
+            ConfigMigrationResult migratedTwo = migration.Migrate(versionTwo);
+            Assert.That(migratedTwo.IsSuccess, Is.True);
+            Assert.That(migratedTwo.Config.SchemaVersion, Is.EqualTo(3));
+            Assert.That(migratedTwo.Config.Communication, Is.Not.Null);
+
+            ConfigMigrationResult current = migration.Migrate(defaults.CreateDefaults());
+            Assert.That(current.IsMigrated, Is.False);
+        }
+
+        [Test]
         public void SensorIdentifiersAndRayDirectionsEnforceCanonicalEnuContracts()
         {
             var id = new SensorId("radar.primary");
@@ -490,7 +557,7 @@ namespace GeoSim.Tests.EditMode
                 new ConfigMigration());
             ConfigLoadResult invalidType = invalidTypeRepository.LoadOrCreate();
 
-            var futureStorage = new MemoryConfigStorage("{\"schemaVersion\":2}");
+            var futureStorage = new MemoryConfigStorage("{\"schemaVersion\":4}");
             var futureRepository = new ConfigRepository(
                 futureStorage,
                 codec,
@@ -507,7 +574,7 @@ namespace GeoSim.Tests.EditMode
             Assert.That(invalidTypeStorage.WriteCount, Is.Zero);
             Assert.That(futureVersion.Status, Is.EqualTo(ConfigLoadStatus.UnsupportedVersion));
             Assert.That(futureVersion.CanStart, Is.True);
-            Assert.That(futureStorage.Contents, Is.EqualTo("{\"schemaVersion\":2}"));
+            Assert.That(futureStorage.Contents, Is.EqualTo("{\"schemaVersion\":4}"));
             Assert.That(futureStorage.WriteCount, Is.Zero);
         }
 
