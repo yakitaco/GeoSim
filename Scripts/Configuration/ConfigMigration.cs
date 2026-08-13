@@ -8,7 +8,7 @@ namespace GeoSim.Configuration
     public sealed class ConfigMigration
     {
         /// <summary>Gets the newest supported configuration schema.</summary>
-        public const int CurrentSchemaVersion = 3;
+        public const int CurrentSchemaVersion = 4;
 
         /// <summary>
         /// Migrates a configuration to the current schema version.
@@ -58,6 +58,33 @@ namespace GeoSim.Configuration
                     }
 
                     config.SchemaVersion = 3;
+                    migrated = true;
+                    continue;
+                }
+
+                if (config.SchemaVersion == 3)
+                {
+                    if (config.Command == null)
+                    {
+                        config.Command = defaults.Command.Copy();
+                    }
+
+                    if (config.Launcher == null)
+                    {
+                        config.Launcher = defaults.Launcher.Copy();
+                    }
+
+                    if (config.Mission == null)
+                    {
+                        config.Mission = defaults.Mission.Copy();
+                    }
+
+                    if (config.GameRule == null)
+                    {
+                        config.GameRule = defaults.GameRule.Copy();
+                    }
+
+                    config.SchemaVersion = 4;
                     migrated = true;
                     continue;
                 }

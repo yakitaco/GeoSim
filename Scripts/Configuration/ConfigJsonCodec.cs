@@ -141,6 +141,30 @@ namespace GeoSim.Configuration
             AppendTracking(builder, config.Tracking);
             builder.Append(",\"communication\":");
             AppendCommunication(builder, config.Communication);
+            if (config.Command != null)
+            {
+                builder.Append(",\"command\":");
+                AppendCommand(builder, config.Command);
+            }
+
+            if (config.Launcher != null)
+            {
+                builder.Append(",\"launcher\":");
+                AppendLauncher(builder, config.Launcher);
+            }
+
+            if (config.Mission != null)
+            {
+                builder.Append(",\"mission\":");
+                AppendMission(builder, config.Mission);
+            }
+
+            if (config.GameRule != null)
+            {
+                builder.Append(",\"gameRule\":");
+                AppendGameRule(builder, config.GameRule);
+            }
+
             builder.Append('}');
             return builder.ToString();
         }
@@ -192,7 +216,169 @@ namespace GeoSim.Configuration
             config.Sensors = ReadSensors(root, config.Sensors, issues);
             config.Tracking = ReadTracking(root, config.Tracking, issues);
             config.Communication = ReadCommunication(root, config.Communication, issues);
+            config.Command = ReadCommand(root, config.Command, issues);
+            config.Launcher = ReadLauncher(root, config.Launcher, issues);
+            config.Mission = ReadMission(root, config.Mission, issues);
+            config.GameRule = ReadGameRule(root, config.GameRule, issues);
             return new ConfigDecodeResult(config, unknownKeys.AsReadOnly(), issues.AsReadOnly());
+        }
+
+        private static CommandConfig ReadCommand(JsonNode root, CommandConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("command", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("command", "config.section.invalid", "The command section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "command", CommandKeys, null, issues);
+            return new CommandConfig
+            {
+                FacilityInstanceKey = ReadNullableString(section, "facilityInstanceKey", "command.facilityInstanceKey", defaults.FacilityInstanceKey, issues),
+                AllowStaleTrackOrder = ReadBoolean(section, "allowStaleTrackOrder", "command.allowStaleTrackOrder", defaults.AllowStaleTrackOrder, issues),
+                MinimumTrackConfidence = ReadDouble(section, "minimumTrackConfidence", "command.minimumTrackConfidence", defaults.MinimumTrackConfidence, issues),
+                RequireCurrentTrackVersion = ReadBoolean(section, "requireCurrentTrackVersion", "command.requireCurrentTrackVersion", defaults.RequireCurrentTrackVersion, issues),
+                OrderTimeoutTicks = ReadInt(section, "orderTimeoutTicks", "command.orderTimeoutTicks", defaults.OrderTimeoutTicks, issues),
+                RequestQueueCapacity = ReadInt(section, "requestQueueCapacity", "command.requestQueueCapacity", defaults.RequestQueueCapacity, issues),
+                ActiveOrderCapacity = ReadInt(section, "activeOrderCapacity", "command.activeOrderCapacity", defaults.ActiveOrderCapacity, issues),
+                OrderHistoryCapacity = ReadInt(section, "orderHistoryCapacity", "command.orderHistoryCapacity", defaults.OrderHistoryCapacity, issues),
+                ResultHistoryCapacity = ReadInt(section, "resultHistoryCapacity", "command.resultHistoryCapacity", defaults.ResultHistoryCapacity, issues),
+                RequestDedupCapacity = ReadInt(section, "requestDedupCapacity", "command.requestDedupCapacity", defaults.RequestDedupCapacity, issues),
+                RequestDedupRetentionTicks = ReadInt(section, "requestDedupRetentionTicks", "command.requestDedupRetentionTicks", defaults.RequestDedupRetentionTicks, issues)
+            };
+        }
+
+        private static LauncherConfig ReadLauncher(JsonNode root, LauncherConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("launcher", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("launcher", "config.section.invalid", "The launcher section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "launcher", LauncherKeys, null, issues);
+            return new LauncherConfig
+            {
+                InterceptorDefinitionId = ReadNullableString(section, "interceptorDefinitionId", "launcher.interceptorDefinitionId", defaults.InterceptorDefinitionId, issues),
+                InitialInventory = ReadInt(section, "initialInventory", "launcher.initialInventory", defaults.InitialInventory, issues),
+                MaximumInventory = ReadInt(section, "maximumInventory", "launcher.maximumInventory", defaults.MaximumInventory, issues),
+                AutoRefillEnabled = ReadBoolean(section, "autoRefillEnabled", "launcher.autoRefillEnabled", defaults.AutoRefillEnabled, issues),
+                RefillAmount = ReadInt(section, "refillAmount", "launcher.refillAmount", defaults.RefillAmount, issues),
+                RefillDelayTicks = ReadInt(section, "refillDelayTicks", "launcher.refillDelayTicks", defaults.RefillDelayTicks, issues),
+                ProfileByInstanceKey = ReadLauncherProfiles(section, defaults.ProfileByInstanceKey, issues)
+            };
+        }
+
+        private static List<LauncherProfileConfig> ReadLauncherProfiles(
+            JsonNode launcher,
+            IList<LauncherProfileConfig> defaults,
+            IList<ConfigIssue> issues)
+        {
+            JsonNode array;
+            if (!launcher.ObjectValue.TryGetValue("profileByInstanceKey", out array))
+            {
+                issues.Add(Issue("launcher.profileByInstanceKey", "config.value.missing", "Launcher profile bindings were replaced with their default."));
+                return CopyLauncherProfiles(defaults);
+            }
+
+            if (array.Kind != JsonKind.Array)
+            {
+                issues.Add(Issue("launcher.profileByInstanceKey", "config.value.invalidType", "Launcher profile bindings must be an array and were replaced with their default."));
+                return CopyLauncherProfiles(defaults);
+            }
+
+            var profiles = new List<LauncherProfileConfig>();
+            for (int index = 0; index < array.ArrayValue.Count; index++)
+            {
+                JsonNode profile = array.ArrayValue[index];
+                string path = "launcher.profileByInstanceKey[" + index + "]";
+                if (profile.Kind != JsonKind.Object)
+                {
+                    issues.Add(Issue(path, "config.value.invalidType", "Each Launcher profile binding must be an object."));
+                    return CopyLauncherProfiles(defaults);
+                }
+
+                CollectUnknown(profile, path, LauncherProfileKeys, null, issues);
+                profiles.Add(new LauncherProfileConfig
+                {
+                    InstanceKey = ReadString(profile, "instanceKey", path + ".instanceKey", string.Empty, issues),
+                    ProfileId = ReadString(profile, "profileId", path + ".profileId", string.Empty, issues)
+                });
+            }
+
+            return profiles;
+        }
+
+        private static List<LauncherProfileConfig> CopyLauncherProfiles(IList<LauncherProfileConfig> profiles)
+        {
+            var result = new List<LauncherProfileConfig>();
+            if (profiles != null)
+            {
+                foreach (LauncherProfileConfig profile in profiles)
+                {
+                    result.Add(profile == null ? null : profile.Copy());
+                }
+            }
+
+            return result;
+        }
+
+        private static MissionConfig ReadMission(JsonNode root, MissionConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("mission", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("mission", "config.section.invalid", "The mission section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "mission", MissionKeys, null, issues);
+            return new MissionConfig
+            {
+                TimeoutTicks = ReadInt(section, "timeoutTicks", "mission.timeoutTicks", defaults.TimeoutTicks, issues),
+                CancelIfTrackStalesBeforeLaunch = ReadBoolean(section, "cancelIfTrackStalesBeforeLaunch", "mission.cancelIfTrackStalesBeforeLaunch", defaults.CancelIfTrackStalesBeforeLaunch, issues)
+            };
+        }
+
+        private static GameRuleConfig ReadGameRule(JsonNode root, GameRuleConfig defaults, IList<ConfigIssue> issues)
+        {
+            JsonNode section;
+            if (!root.ObjectValue.TryGetValue("gameRule", out section))
+            {
+                return defaults.Copy();
+            }
+
+            if (section.Kind != JsonKind.Object)
+            {
+                issues.Add(Issue("gameRule", "config.section.invalid", "The gameRule section must be an object and was replaced with defaults."));
+                return defaults.Copy();
+            }
+
+            CollectUnknown(section, "gameRule", GameRuleKeys, null, issues);
+            return new GameRuleConfig
+            {
+                BaseSuccessProbability = ReadDouble(section, "baseSuccessProbability", "gameRule.baseSuccessProbability", defaults.BaseSuccessProbability, issues),
+                ConfidenceWeight = ReadDouble(section, "confidenceWeight", "gameRule.confidenceWeight", defaults.ConfidenceWeight, issues),
+                ScenarioAdjustment = ReadDouble(section, "scenarioAdjustment", "gameRule.scenarioAdjustment", defaults.ScenarioAdjustment, issues),
+                ScenarioOverrideEnabled = ReadBoolean(section, "scenarioOverrideEnabled", "gameRule.scenarioOverrideEnabled", defaults.ScenarioOverrideEnabled, issues)
+            };
         }
 
         private static ScenarioConfig ReadScenario(JsonNode root, ScenarioConfig defaults, IList<ConfigIssue> issues)
@@ -1315,6 +1501,114 @@ namespace GeoSim.Configuration
             builder.Append('}');
         }
 
+        private static void AppendCommand(StringBuilder builder, CommandConfig config)
+        {
+            builder.Append("{\"facilityInstanceKey\":");
+            if (config.FacilityInstanceKey == null)
+            {
+                builder.Append("null");
+            }
+            else
+            {
+                AppendJsonString(builder, config.FacilityInstanceKey);
+            }
+
+            builder.Append(",\"allowStaleTrackOrder\":");
+            builder.Append(config.AllowStaleTrackOrder ? "true" : "false");
+            builder.Append(",\"minimumTrackConfidence\":");
+            AppendNumber(builder, config.MinimumTrackConfidence);
+            builder.Append(",\"requireCurrentTrackVersion\":");
+            builder.Append(config.RequireCurrentTrackVersion ? "true" : "false");
+            builder.Append(",\"orderTimeoutTicks\":");
+            builder.Append(config.OrderTimeoutTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"requestQueueCapacity\":");
+            builder.Append(config.RequestQueueCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"activeOrderCapacity\":");
+            builder.Append(config.ActiveOrderCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"orderHistoryCapacity\":");
+            builder.Append(config.OrderHistoryCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"resultHistoryCapacity\":");
+            builder.Append(config.ResultHistoryCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"requestDedupCapacity\":");
+            builder.Append(config.RequestDedupCapacity.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"requestDedupRetentionTicks\":");
+            builder.Append(config.RequestDedupRetentionTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append('}');
+        }
+
+        private static void AppendLauncher(StringBuilder builder, LauncherConfig config)
+        {
+            if (config.ProfileByInstanceKey == null)
+            {
+                throw new ArgumentException("Launcher profile bindings are required.", nameof(config));
+            }
+
+            builder.Append("{\"interceptorDefinitionId\":");
+            if (config.InterceptorDefinitionId == null)
+            {
+                builder.Append("null");
+            }
+            else
+            {
+                AppendJsonString(builder, config.InterceptorDefinitionId);
+            }
+
+            builder.Append(",\"initialInventory\":");
+            builder.Append(config.InitialInventory.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"maximumInventory\":");
+            builder.Append(config.MaximumInventory.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"autoRefillEnabled\":");
+            builder.Append(config.AutoRefillEnabled ? "true" : "false");
+            builder.Append(",\"refillAmount\":");
+            builder.Append(config.RefillAmount.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"refillDelayTicks\":");
+            builder.Append(config.RefillDelayTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"profileByInstanceKey\":[");
+            for (int index = 0; index < config.ProfileByInstanceKey.Count; index++)
+            {
+                LauncherProfileConfig profile = config.ProfileByInstanceKey[index];
+                if (profile == null || profile.InstanceKey == null || profile.ProfileId == null)
+                {
+                    throw new ArgumentException("Launcher profile bindings and identifiers are required.", nameof(config));
+                }
+
+                if (index > 0)
+                {
+                    builder.Append(',');
+                }
+
+                builder.Append("{\"instanceKey\":");
+                AppendJsonString(builder, profile.InstanceKey);
+                builder.Append(",\"profileId\":");
+                AppendJsonString(builder, profile.ProfileId);
+                builder.Append('}');
+            }
+
+            builder.Append("]}");
+        }
+
+        private static void AppendMission(StringBuilder builder, MissionConfig config)
+        {
+            builder.Append("{\"timeoutTicks\":");
+            builder.Append(config.TimeoutTicks.ToString(CultureInfo.InvariantCulture));
+            builder.Append(",\"cancelIfTrackStalesBeforeLaunch\":");
+            builder.Append(config.CancelIfTrackStalesBeforeLaunch ? "true" : "false");
+            builder.Append('}');
+        }
+
+        private static void AppendGameRule(StringBuilder builder, GameRuleConfig config)
+        {
+            builder.Append("{\"baseSuccessProbability\":");
+            AppendNumber(builder, config.BaseSuccessProbability);
+            builder.Append(",\"confidenceWeight\":");
+            AppendNumber(builder, config.ConfidenceWeight);
+            builder.Append(",\"scenarioAdjustment\":");
+            AppendNumber(builder, config.ScenarioAdjustment);
+            builder.Append(",\"scenarioOverrideEnabled\":");
+            builder.Append(config.ScenarioOverrideEnabled ? "true" : "false");
+            builder.Append('}');
+        }
+
         private static void AppendNumber(StringBuilder builder, double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value))
@@ -1364,7 +1658,7 @@ namespace GeoSim.Configuration
 
         private static readonly HashSet<string> RootKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement", "sensors", "tracking", "communication"
+            "schemaVersion", "general", "simulation", "geography", "rendering", "terrain", "entityDefaults", "scenario", "movement", "sensors", "tracking", "communication", "command", "launcher", "mission", "gameRule"
         };
         private static readonly HashSet<string> GeneralKeys = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -1452,6 +1746,29 @@ namespace GeoSim.Configuration
         private static readonly HashSet<string> CommunicationLinkKeys = new HashSet<string>(StringComparer.Ordinal)
         {
             "sourceFacilityInstanceKey", "destinationFacilityInstanceKey", "connectionState"
+        };
+        private static readonly HashSet<string> CommandKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "facilityInstanceKey", "allowStaleTrackOrder", "minimumTrackConfidence", "requireCurrentTrackVersion",
+            "orderTimeoutTicks", "requestQueueCapacity", "activeOrderCapacity", "orderHistoryCapacity",
+            "resultHistoryCapacity", "requestDedupCapacity", "requestDedupRetentionTicks"
+        };
+        private static readonly HashSet<string> LauncherKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "interceptorDefinitionId", "initialInventory", "maximumInventory", "autoRefillEnabled",
+            "refillAmount", "refillDelayTicks", "profileByInstanceKey"
+        };
+        private static readonly HashSet<string> LauncherProfileKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "instanceKey", "profileId"
+        };
+        private static readonly HashSet<string> MissionKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "timeoutTicks", "cancelIfTrackStalesBeforeLaunch"
+        };
+        private static readonly HashSet<string> GameRuleKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "baseSuccessProbability", "confidenceWeight", "scenarioAdjustment", "scenarioOverrideEnabled"
         };
 
         internal sealed class ConfigDecodeResult

@@ -45,6 +45,18 @@ namespace GeoSim.Configuration
         /// <summary>Gets or sets bounded fictional communication settings.</summary>
         public CommunicationConfig Communication { get; set; }
 
+        /// <summary>Gets or sets bounded command request and history settings.</summary>
+        public CommandConfig Command { get; set; }
+
+        /// <summary>Gets or sets fictional launcher inventory and profile bindings.</summary>
+        public LauncherConfig Launcher { get; set; }
+
+        /// <summary>Gets or sets bounded presentation mission settings.</summary>
+        public MissionConfig Mission { get; set; }
+
+        /// <summary>Gets or sets fictional game outcome parameters.</summary>
+        public GameRuleConfig GameRule { get; set; }
+
         /// <summary>
         /// Creates a deep copy of this configuration.
         /// </summary>
@@ -64,7 +76,11 @@ namespace GeoSim.Configuration
                 Movement = Movement == null ? null : Movement.Copy(),
                 Sensors = Sensors == null ? null : Sensors.Copy(),
                 Tracking = Tracking == null ? null : Tracking.Copy(),
-                Communication = Communication == null ? null : Communication.Copy()
+                Communication = Communication == null ? null : Communication.Copy(),
+                Command = Command == null ? null : Command.Copy(),
+                Launcher = Launcher == null ? null : Launcher.Copy(),
+                Mission = Mission == null ? null : Mission.Copy(),
+                GameRule = GameRule == null ? null : GameRule.Copy()
             };
         }
     }

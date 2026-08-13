@@ -171,6 +171,9 @@ namespace GeoSim.Tests.EditMode
             Assert.That(decoded.Sensors.RadarInstances, Has.Count.EqualTo(1));
             Assert.That(decoded.Sensors.RadarInstances[0].SensorId, Is.EqualTo("radar.primary"));
             Assert.That(decoded.Sensors.Radar.RangeErrorMaxMeters, Is.EqualTo(250.0));
+            Assert.That(decoded.Command.RequestDedupRetentionTicks, Is.EqualTo(source.Command.RequestDedupRetentionTicks));
+            Assert.That(decoded.Launcher.ProfileByInstanceKey, Is.Empty);
+            Assert.That(decoded.GameRule.ScenarioOverrideEnabled, Is.True);
             Assert.That(unknownKeys, Is.Empty);
 
             GeoSimConfig partial = codec.Deserialize(
@@ -284,6 +287,49 @@ namespace GeoSim.Tests.EditMode
         }
 
         [Test]
+        public void EngagementConfigurationRoundTripsAndValidatesScenarioBindingsAndInventoryBounds()
+        {
+            var defaults = new GeoSimDefaultConfig();
+            GeoSimConfig source = defaults.CreateDefaults();
+            source.Scenario.Enabled = true;
+            source.Scenario.SelectedScenarioId = "scenario.test";
+            source.Command.FacilityInstanceKey = "command.center";
+            source.Command.OrderHistoryCapacity = source.Command.ActiveOrderCapacity;
+            source.Command.RequestDedupRetentionTicks = source.Command.OrderTimeoutTicks;
+            source.Launcher.InterceptorDefinitionId = "interceptor.default";
+            source.Launcher.InitialInventory = 0;
+            source.Launcher.MaximumInventory = 1;
+            source.Launcher.RefillAmount = 1;
+            source.Launcher.AutoRefillEnabled = true;
+            source.Launcher.RefillDelayTicks = 1;
+            source.Launcher.ProfileByInstanceKey.Add(new LauncherProfileConfig
+            {
+                InstanceKey = "launcher.site",
+                ProfileId = "profile.launch"
+            });
+
+            var codec = new ConfigJsonCodec(defaults);
+            GeoSimConfig decoded = codec.Deserialize(codec.Serialize(source), out IReadOnlyList<string> unknownKeys);
+            Assert.That(decoded.Command.FacilityInstanceKey, Is.EqualTo("command.center"));
+            Assert.That(decoded.Launcher.InterceptorDefinitionId, Is.EqualTo("interceptor.default"));
+            Assert.That(decoded.Launcher.ProfileByInstanceKey[0].ProfileId, Is.EqualTo("profile.launch"));
+            Assert.That(new ConfigValidator(defaults).ValidateAndNormalize(decoded).IsValid, Is.True);
+            Assert.That(unknownKeys, Is.Empty);
+
+            source.Launcher.ProfileByInstanceKey.Add(new LauncherProfileConfig
+            {
+                InstanceKey = "launcher.site",
+                ProfileId = "profile.other"
+            });
+            Assert.That(new ConfigValidator(defaults).ValidateAndNormalize(source).IsValid, Is.False);
+
+            source = defaults.CreateDefaults();
+            source.Scenario.Enabled = true;
+            source.Scenario.SelectedScenarioId = "scenario.test";
+            Assert.That(new ConfigValidator(defaults).ValidateAndNormalize(source).IsValid, Is.False);
+        }
+
+        [Test]
         public void ConfigurationMigrationPreservesSequentialSensorAndTrackingDefaults()
         {
             var defaults = new GeoSimDefaultConfig();
@@ -297,18 +343,21 @@ namespace GeoSim.Tests.EditMode
             ConfigMigrationResult migratedOne = migration.Migrate(versionOne);
             Assert.That(migratedOne.IsSuccess, Is.True);
             Assert.That(migratedOne.IsMigrated, Is.True);
-            Assert.That(migratedOne.Config.SchemaVersion, Is.EqualTo(3));
+            Assert.That(migratedOne.Config.SchemaVersion, Is.EqualTo(4));
             Assert.That(migratedOne.Config.Sensors.Radar, Is.Not.Null);
             Assert.That(migratedOne.Config.Tracking.GlobalTrackCapacity, Is.EqualTo(4096));
             Assert.That(migratedOne.Config.Communication.Links, Is.Empty);
+            Assert.That(migratedOne.Config.Command, Is.Not.Null);
+            Assert.That(migratedOne.Config.GameRule, Is.Not.Null);
 
             GeoSimConfig versionTwo = defaults.CreateDefaults();
             versionTwo.SchemaVersion = 2;
             versionTwo.Communication = null;
             ConfigMigrationResult migratedTwo = migration.Migrate(versionTwo);
             Assert.That(migratedTwo.IsSuccess, Is.True);
-            Assert.That(migratedTwo.Config.SchemaVersion, Is.EqualTo(3));
+            Assert.That(migratedTwo.Config.SchemaVersion, Is.EqualTo(4));
             Assert.That(migratedTwo.Config.Communication, Is.Not.Null);
+            Assert.That(migratedTwo.Config.Launcher.ProfileByInstanceKey, Is.Empty);
 
             ConfigMigrationResult current = migration.Migrate(defaults.CreateDefaults());
             Assert.That(current.IsMigrated, Is.False);
@@ -557,7 +606,7 @@ namespace GeoSim.Tests.EditMode
                 new ConfigMigration());
             ConfigLoadResult invalidType = invalidTypeRepository.LoadOrCreate();
 
-            var futureStorage = new MemoryConfigStorage("{\"schemaVersion\":4}");
+            var futureStorage = new MemoryConfigStorage("{\"schemaVersion\":5}");
             var futureRepository = new ConfigRepository(
                 futureStorage,
                 codec,
@@ -574,7 +623,7 @@ namespace GeoSim.Tests.EditMode
             Assert.That(invalidTypeStorage.WriteCount, Is.Zero);
             Assert.That(futureVersion.Status, Is.EqualTo(ConfigLoadStatus.UnsupportedVersion));
             Assert.That(futureVersion.CanStart, Is.True);
-            Assert.That(futureStorage.Contents, Is.EqualTo("{\"schemaVersion\":4}"));
+            Assert.That(futureStorage.Contents, Is.EqualTo("{\"schemaVersion\":5}"));
             Assert.That(futureStorage.WriteCount, Is.Zero);
         }
 

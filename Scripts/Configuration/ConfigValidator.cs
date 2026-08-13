@@ -141,7 +141,132 @@ namespace GeoSim.Configuration
             CommunicationConfig communication = normalized.Communication;
             ValidateCommunication(ref communication, defaults.Communication, issues, ref isValid);
             normalized.Communication = communication;
+            ValidateEngagementConfiguration(normalized, defaults, issues, ref isValid);
             return new ConfigValidationResult(normalized, isValid, issues);
+        }
+
+        private static void ValidateEngagementConfiguration(
+            GeoSimConfig config,
+            GeoSimConfig defaults,
+            IList<ConfigIssue> issues,
+            ref bool isValid)
+        {
+            if (config.Command == null)
+            {
+                AddWarning(issues, "command", "config.section.missing", "The command settings were replaced with defaults.");
+                config.Command = defaults.Command.Copy();
+                isValid = false;
+            }
+
+            if (config.Launcher == null)
+            {
+                AddWarning(issues, "launcher", "config.section.missing", "The launcher settings were replaced with defaults.");
+                config.Launcher = defaults.Launcher.Copy();
+                isValid = false;
+            }
+
+            if (config.Mission == null)
+            {
+                AddWarning(issues, "mission", "config.section.missing", "The mission settings were replaced with defaults.");
+                config.Mission = defaults.Mission.Copy();
+                isValid = false;
+            }
+
+            if (config.GameRule == null)
+            {
+                AddWarning(issues, "gameRule", "config.section.missing", "The game rule settings were replaced with defaults.");
+                config.GameRule = defaults.GameRule.Copy();
+                isValid = false;
+            }
+
+            bool commandValid = config.Command.FacilityInstanceKey == null
+                || IsStableIdentifier(config.Command.FacilityInstanceKey);
+            commandValid = commandValid
+                && IsInRange(config.Command.MinimumTrackConfidence, 0.0, 1.0)
+                && config.Command.OrderTimeoutTicks >= 1 && config.Command.OrderTimeoutTicks <= 36000
+                && config.Command.RequestQueueCapacity >= 1 && config.Command.RequestQueueCapacity <= 100000
+                && config.Command.ActiveOrderCapacity >= 1 && config.Command.ActiveOrderCapacity <= 100000
+                && config.Command.OrderHistoryCapacity >= config.Command.ActiveOrderCapacity
+                && config.Command.OrderHistoryCapacity <= 1000000
+                && config.Command.ResultHistoryCapacity >= 1 && config.Command.ResultHistoryCapacity <= 1000000
+                && config.Command.RequestDedupCapacity >= 1 && config.Command.RequestDedupCapacity <= 100000
+                && config.Command.RequestDedupRetentionTicks >= config.Command.OrderTimeoutTicks
+                && config.Command.RequestDedupRetentionTicks <= 1000000;
+            if (!commandValid)
+            {
+                AddWarning(issues, "command", "config.section.invalid", "The command settings violate an identifier, capacity, confidence, or retention bound.");
+                config.Command = defaults.Command.Copy();
+                isValid = false;
+            }
+
+            bool launcherValid = config.Launcher.InterceptorDefinitionId == null
+                || IsStableIdentifier(config.Launcher.InterceptorDefinitionId);
+            launcherValid = launcherValid
+                && config.Launcher.InitialInventory >= 0 && config.Launcher.InitialInventory <= 10000
+                && config.Launcher.MaximumInventory >= config.Launcher.InitialInventory
+                && config.Launcher.MaximumInventory <= 10000
+                && config.Launcher.RefillAmount >= 1
+                && config.Launcher.RefillAmount <= config.Launcher.MaximumInventory
+                && config.Launcher.RefillDelayTicks >= 0 && config.Launcher.RefillDelayTicks <= 100000
+                && (!config.Launcher.AutoRefillEnabled || config.Launcher.RefillDelayTicks >= 1)
+                && config.Launcher.ProfileByInstanceKey != null;
+            var profileKeys = new HashSet<string>(StringComparer.Ordinal);
+            if (launcherValid)
+            {
+                for (int index = 0; index < config.Launcher.ProfileByInstanceKey.Count; index++)
+                {
+                    LauncherProfileConfig profile = config.Launcher.ProfileByInstanceKey[index];
+                    if (profile == null
+                        || !IsStableIdentifier(profile.InstanceKey)
+                        || !IsStableIdentifier(profile.ProfileId)
+                        || !profileKeys.Add(profile.InstanceKey))
+                    {
+                        launcherValid = false;
+                        AddWarning(issues, "launcher.profileByInstanceKey[" + index + "]", "config.value.invalid", "Launcher profile bindings require unique stable instance keys and valid profile identifiers.");
+                        break;
+                    }
+                }
+            }
+
+            if (!launcherValid)
+            {
+                AddWarning(issues, "launcher", "config.section.invalid", "The launcher settings violate an identifier, inventory, refill, or profile binding constraint.");
+                config.Launcher = defaults.Launcher.Copy();
+                isValid = false;
+            }
+
+            bool missionValid = config.Mission.TimeoutTicks >= 1 && config.Mission.TimeoutTicks <= 100000;
+            if (!missionValid)
+            {
+                AddWarning(issues, "mission.timeoutTicks", "config.value.outOfRange", "The mission timeout was replaced with its default.");
+                config.Mission = defaults.Mission.Copy();
+                isValid = false;
+            }
+
+            bool gameRuleValid = IsInRange(config.GameRule.BaseSuccessProbability, 0.0, 1.0)
+                && IsInRange(config.GameRule.ConfidenceWeight, 0.0, 1.0)
+                && IsInRange(config.GameRule.ScenarioAdjustment, -0.5, 0.5);
+            if (!gameRuleValid)
+            {
+                AddWarning(issues, "gameRule", "config.section.invalid", "The game rule settings require finite values within their configured probability bounds.");
+                config.GameRule = defaults.GameRule.Copy();
+                isValid = false;
+            }
+
+            bool commandSelected = config.Command.FacilityInstanceKey != null;
+            bool launcherSelected = config.Launcher.InterceptorDefinitionId != null
+                || config.Launcher.ProfileByInstanceKey.Count > 0;
+            if (commandSelected != launcherSelected
+                || (config.Scenario.Enabled && !commandSelected)
+                || (commandSelected
+                    && (!config.Scenario.Enabled
+                        || string.IsNullOrEmpty(config.Scenario.SelectedScenarioId)
+                        || config.Launcher.InterceptorDefinitionId == null
+                        || config.Launcher.ProfileByInstanceKey.Count == 0)))
+            {
+                AddWarning(issues, "command.facilityInstanceKey", "config.engagement.incomplete", "Command and Launcher settings must be complete and bound to an enabled Scenario.");
+                isValid = false;
+            }
         }
 
         private static void ValidateScenario(

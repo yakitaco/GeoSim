@@ -6,10 +6,14 @@ using GeoSim.Domain.Entities;
 using GeoSim.Domain.Scenario;
 using GeoSim.Domain.Sensors;
 using GeoSim.Environment;
+using GeoSim.Environment.Command;
 using GeoSim.Environment.Communication;
+using GeoSim.Environment.Engagement;
+using GeoSim.Environment.Launcher;
 using GeoSim.Environment.Tracking;
 using GeoSim.Geography;
 using GeoSim.UnityAdapters.Configuration;
+using GeoSim.UnityAdapters.Engagement;
 using GeoSim.UnityAdapters.Rendering;
 using GeoSim.UnityAdapters.Scenario;
 using GeoSim.UnityAdapters.Sensors;
@@ -32,6 +36,7 @@ namespace GeoSim.UnityAdapters.Bootstrap
         private ScenarioSpawner _scenarioSpawner;
         private ScenarioRunController _scenarioRunController;
         private TrackingCommunicationRuntime _trackingRuntime;
+        private CommandCenterController _commandCenterController;
         private TerrainVisualAdapter _terrainVisualAdapter;
         private EntityVisualAdapter _entityVisualAdapter;
         private SubscriptionToken _entityLifecycleSubscription;
@@ -60,6 +65,12 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
         /// <summary>Gets the central estimate-only Track feed when tracking services are configured.</summary>
         public ITrackFeed TrackFeed { get { return _trackingRuntime == null ? null : _trackingRuntime.FusionService; } }
+
+        /// <summary>Gets the read-only Command Center contract when configured.</summary>
+        public ICommandCenterView CommandCenterView { get { return _commandCenterController; } }
+
+        /// <summary>Gets the queued Command Center commands when configured.</summary>
+        public ICommandCenterCommands CommandCenterCommands { get { return _commandCenterController; } }
 
         private void Awake()
         {
@@ -140,6 +151,7 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
             GeoSimConfig effectiveConfig = loadResult.Config;
             ScenarioDefinition scenarioDefinition = null;
+            ScenarioPlan scenarioPlan = null;
             ScenarioValidator scenarioValidator = null;
             if (loadResult.Config.Scenario != null && loadResult.Config.Scenario.Enabled)
             {
@@ -266,14 +278,15 @@ namespace GeoSim.UnityAdapters.Bootstrap
                         throw new InvalidOperationException("Scenario validation failed before entity identifiers were allocated.");
                     }
 
+                    scenarioPlan = scenarioValidation.Plan;
                     var movementController = new MovementController(
                         _world,
-                        scenarioValidation.Plan,
+                        scenarioPlan,
                         effectiveConfig.Movement,
                         geodesicCalculator);
                     _scenarioSpawner = new ScenarioSpawner(
                         _world,
-                        scenarioValidation.Plan,
+                        scenarioPlan,
                         _entityFactory,
                         movementController);
                     if (!_scenarioSpawner.SpawnInitial())
@@ -283,11 +296,11 @@ namespace GeoSim.UnityAdapters.Bootstrap
 
                     _scenarioRunController = new ScenarioRunController(
                         _world,
-                        scenarioValidation.Plan,
+                        scenarioPlan,
                         _scenarioSpawner,
                         movementController);
                     var scenarioEventScheduler = new ScenarioEventScheduler(
-                        scenarioValidation.Plan,
+                        scenarioPlan,
                         _scenarioSpawner,
                         movementController,
                         _scenarioRunController);
@@ -318,6 +331,7 @@ namespace GeoSim.UnityAdapters.Bootstrap
                     radarScanQuerySystem,
                     new ObservationErrorModel(new GeodesicCalculator())));
                 ConfigureTrackingCommunication(effectiveConfig, scenarioDefinition, _scenarioSpawner);
+                ConfigureEngagement(effectiveConfig, scenarioDefinition, _scenarioSpawner, scenarioPlan);
                 _world.Start();
             }
             catch (Exception exception)
@@ -364,6 +378,12 @@ namespace GeoSim.UnityAdapters.Bootstrap
             {
                 _entityLifecycleSubscription.Dispose();
                 _entityLifecycleSubscription = null;
+            }
+
+            if (_commandCenterController != null)
+            {
+                _commandCenterController.Dispose();
+                _commandCenterController = null;
             }
 
             if (_entityVisualAdapter != null)
@@ -446,7 +466,9 @@ namespace GeoSim.UnityAdapters.Bootstrap
             bool hasConfiguredLinks = config.Communication != null
                 && config.Communication.Links != null
                 && config.Communication.Links.Count > 0;
-            if (!hasConfiguredSensors && !hasConfiguredLinks)
+            bool hasConfiguredCommandCenter = config.Command != null
+                && !string.IsNullOrEmpty(config.Command.FacilityInstanceKey);
+            if (!hasConfiguredSensors && !hasConfiguredLinks && !hasConfiguredCommandCenter)
             {
                 return;
             }
@@ -554,6 +576,167 @@ namespace GeoSim.UnityAdapters.Bootstrap
                 _trackingRuntime = null;
                 throw;
             }
+        }
+
+        private void ConfigureEngagement(
+            GeoSimConfig config,
+            ScenarioDefinition scenarioDefinition,
+            ScenarioSpawner scenarioSpawner,
+            ScenarioPlan scenarioPlan)
+        {
+            if (config.Command == null || string.IsNullOrEmpty(config.Command.FacilityInstanceKey))
+            {
+                return;
+            }
+
+            if (scenarioDefinition == null
+                || scenarioSpawner == null
+                || scenarioPlan == null
+                || _trackingRuntime == null
+                || _entityFactory == null)
+            {
+                throw new InvalidOperationException("Command settings require a selected Scenario and central Track feed.");
+            }
+
+            SimEntity commandEntity;
+            if (!scenarioSpawner.TryGetEntity(config.Command.FacilityInstanceKey, out commandEntity)
+                || !(commandEntity is CommandCenterFacility)
+                || commandEntity.LifecycleState != EntityLifecycleState.Active
+                || !((FacilityEntity)commandEntity).IsOperational)
+            {
+                throw new InvalidOperationException("The configured Command Center instance did not resolve to one active CommandCenterFacility.");
+            }
+
+            var launchers = new List<LauncherController>();
+            var boundInstances = new HashSet<string>(StringComparer.Ordinal);
+            foreach (LauncherProfileConfig binding in config.Launcher.ProfileByInstanceKey)
+            {
+                SimEntity launcherEntity;
+                if (!scenarioSpawner.TryGetEntity(binding.InstanceKey, out launcherEntity)
+                    || !(launcherEntity is LauncherFacility)
+                    || launcherEntity.LifecycleState != EntityLifecycleState.Active
+                    || !((FacilityEntity)launcherEntity).IsOperational)
+                {
+                    LogEngagementBindingIssue(
+                        binding.InstanceKey,
+                        "The Launcher profile binding does not resolve to an active LauncherFacility.");
+                    continue;
+                }
+
+                if (!boundInstances.Add(binding.InstanceKey))
+                {
+                    LogEngagementBindingIssue(binding.InstanceKey, "The Launcher instance is bound more than once.");
+                    continue;
+                }
+
+                var profileId = new MovementProfileId(binding.ProfileId);
+                MovementProfileDefinition profile;
+                if (!scenarioPlan.MovementProfiles.TryGetValue(profileId, out profile)
+                    || profile.Waypoints.Count == 0
+                    || !profile.Waypoints[0].Position.Equals(launcherEntity.Position))
+                {
+                    LogEngagementBindingIssue(
+                        binding.InstanceKey,
+                        "The configured presentation profile is missing or does not begin at the Launcher Facility position.");
+                    continue;
+                }
+
+                launchers.Add(new LauncherController(
+                    launcherEntity.Id,
+                    profileId,
+                    new LaunchInventory(config.Launcher.InitialInventory, config.Launcher.MaximumInventory),
+                    new FacilityLauncherPoseProvider((FacilityEntity)launcherEntity)));
+            }
+
+            foreach (ValidatedScenarioInstance scenarioInstance in scenarioPlan.Instances)
+            {
+                if (scenarioInstance.Definition.SpawnTick != 0
+                    || !boundInstances.Contains(scenarioInstance.Definition.InstanceKey))
+                {
+                    continue;
+                }
+
+                EntityDefinition definition;
+                SimEntity entity;
+                if (scenarioPlan.EntityDefinitions.TryGetValue(scenarioInstance.Definition.DefinitionId, out definition)
+                    && definition is FacilityDefinition
+                    && ((FacilityDefinition)definition).FacilityKind == FacilityKind.Launcher
+                    && scenarioSpawner.TryGetEntity(scenarioInstance.Definition.InstanceKey, out entity)
+                    && entity.LifecycleState == EntityLifecycleState.Active
+                    && ((FacilityEntity)entity).IsOperational)
+                {
+                    LogEngagementBindingIssue(
+                        scenarioInstance.Definition.InstanceKey,
+                        "An active LauncherFacility has no profile binding.");
+                }
+            }
+
+            if (launchers.Count == 0)
+            {
+                throw new InvalidOperationException("No configured Launcher instance has a valid presentation profile.");
+            }
+
+            var missionController = new InterceptorMissionController(
+                _world,
+                scenarioPlan,
+                _entityFactory,
+                config.Movement,
+                config.Launcher.InterceptorDefinitionId,
+                config.Mission.TimeoutTicks,
+                _entityVisualAdapter,
+                new GeodesicCalculator());
+            CommandCenterController commandController = null;
+            try
+            {
+                var resolver = new EngagementResolver(
+                    config.GameRule,
+                    config.SchemaVersion,
+                    _world.Random.GetStream(EngagementResolver.RandomStreamKey));
+                commandController = new CommandCenterController(
+                    _world,
+                    (CommandCenterFacility)commandEntity,
+                    _trackingRuntime.FusionService,
+                    launchers,
+                    missionController,
+                    config.Command,
+                    config.Launcher,
+                    config.Mission,
+                    resolver,
+                    config.Command.ResultHistoryCapacity);
+                _world.RegisterService(commandController);
+                _world.Loop.RegisterSystem(missionController.MovementSystem);
+                _world.Loop.RegisterSystem(missionController);
+                _world.Loop.RegisterSystem(commandController);
+                _world.Loop.RegisterSystem(commandController.ResolutionSystem);
+                _commandCenterController = commandController;
+            }
+            catch
+            {
+                if (commandController != null)
+                {
+                    commandController.Dispose();
+                }
+                else
+                {
+                    missionController.Dispose();
+                    foreach (LauncherController launcher in launchers)
+                    {
+                        launcher.Dispose();
+                    }
+                }
+
+                throw;
+            }
+        }
+
+        private void LogEngagementBindingIssue(string instanceKey, string message)
+        {
+            _world.Logger.Log(
+                SimulationLogLevel.Error,
+                SimulationLogCategory.ConfigurationError,
+                nameof(GeoSimBootstrap),
+                "P6.Configuration.LauncherBindingRejected",
+                "Launcher instance " + instanceKey + " was not bound: " + message);
         }
 
         private List<RadarSensor> CreateRadarSensors(

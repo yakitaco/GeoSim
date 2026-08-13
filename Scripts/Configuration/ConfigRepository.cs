@@ -135,11 +135,16 @@ namespace GeoSim.Configuration
             bool sensorConfigurationFailed = HasBlockingSectionIssue(issues, "sensors");
             bool trackingConfigurationFailed = HasBlockingSectionIssue(issues, "tracking")
                 || HasBlockingSectionIssue(issues, "communication");
+            bool engagementConfigurationFailed = HasBlockingSectionIssue(issues, "command")
+                || HasBlockingSectionIssue(issues, "launcher")
+                || HasBlockingSectionIssue(issues, "mission")
+                || HasBlockingSectionIssue(issues, "gameRule")
+                || HasIssueCode(issues, "config.engagement.incomplete");
             bool recovered = issues.Count > 0 || !validated.IsValid || migration.IsMigrated;
-            bool canStart = !sensorConfigurationFailed && !trackingConfigurationFailed;
+            bool canStart = !sensorConfigurationFailed && !trackingConfigurationFailed && !engagementConfigurationFailed;
             return new ConfigLoadResult(
                 validated.NormalizedConfig,
-                sensorConfigurationFailed || trackingConfigurationFailed
+                sensorConfigurationFailed || trackingConfigurationFailed || engagementConfigurationFailed
                     ? ConfigLoadStatus.Failed
                     : recovered ? ConfigLoadStatus.RecoveredWithDefaults : ConfigLoadStatus.Loaded,
                 canStart,
@@ -164,6 +169,19 @@ namespace GeoSim.Configuration
                     || string.Equals(issue.IssueCode, "config.value.invalidType", StringComparison.Ordinal)
                     || string.Equals(issue.IssueCode, "config.value.outOfRange", StringComparison.Ordinal)
                     || string.Equals(issue.IssueCode, "config.value.invalid", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasIssueCode(IEnumerable<ConfigIssue> issues, string issueCode)
+        {
+            foreach (ConfigIssue issue in issues)
+            {
+                if (string.Equals(issue.IssueCode, issueCode, StringComparison.Ordinal))
                 {
                     return true;
                 }

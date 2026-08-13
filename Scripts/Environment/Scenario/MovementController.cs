@@ -53,6 +53,7 @@ namespace GeoSim.Domain.Scenario
         private readonly IReadOnlyDictionary<MovementProfileId, MovementProfileDefinition> _definitions;
         private readonly MovementConfig _config;
         private readonly GeodesicCalculator _geodesicCalculator;
+        private readonly int _executionOrder;
         private readonly Dictionary<EntityId, MovementInstance> _instances = new Dictionary<EntityId, MovementInstance>();
         private readonly List<MovementInstance> _orderedInstances = new List<MovementInstance>();
 
@@ -62,6 +63,17 @@ namespace GeoSim.Domain.Scenario
             ScenarioPlan plan,
             MovementConfig config,
             GeodesicCalculator geodesicCalculator)
+            : this(world, plan, config, geodesicCalculator, 0)
+        {
+        }
+
+        /// <summary>Initializes a movement system with a stable order within Stage C.</summary>
+        public MovementController(
+            SimulationWorld world,
+            ScenarioPlan plan,
+            MovementConfig config,
+            GeodesicCalculator geodesicCalculator,
+            int executionOrder)
         {
             _world = world ?? throw new ArgumentNullException(nameof(world));
             if (plan == null)
@@ -85,13 +97,14 @@ namespace GeoSim.Domain.Scenario
                 MaximumProfileDurationTicks = config.MaximumProfileDurationTicks
             };
             _geodesicCalculator = geodesicCalculator ?? throw new ArgumentNullException(nameof(geodesicCalculator));
+            _executionOrder = executionOrder;
         }
 
         /// <inheritdoc />
         public SimulationStage Stage { get { return SimulationStage.GameMovement; } }
 
         /// <inheritdoc />
-        public int ExecutionOrder { get { return 0; } }
+        public int ExecutionOrder { get { return _executionOrder; } }
 
         /// <summary>Attaches a fresh per-entity cursor to a validated movement profile.</summary>
         public MovementCommandResult Attach(SimEntity entity, MovementProfileId profileId)
@@ -391,6 +404,19 @@ namespace GeoSim.Domain.Scenario
         {
             _instances.Clear();
             _orderedInstances.Clear();
+        }
+
+        internal bool Detach(EntityId entityId)
+        {
+            MovementInstance instance;
+            if (!_instances.TryGetValue(entityId, out instance))
+            {
+                return false;
+            }
+
+            _instances.Remove(entityId);
+            _orderedInstances.Remove(instance);
+            return true;
         }
 
         private void Fail(MovementInstance instance, SimulationTickContext context, string reasonCode)

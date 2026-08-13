@@ -159,6 +159,42 @@ namespace GeoSim.Configuration
                     TrackReportPeriodTicks = 10,
                     Links = new List<CommunicationLinkConfig>(),
                     StaleAfterTicks = 30
+                },
+                Command = new CommandConfig
+                {
+                    FacilityInstanceKey = null,
+                    AllowStaleTrackOrder = false,
+                    MinimumTrackConfidence = 0.4,
+                    RequireCurrentTrackVersion = true,
+                    OrderTimeoutTicks = 100,
+                    RequestQueueCapacity = 1024,
+                    ActiveOrderCapacity = 1024,
+                    OrderHistoryCapacity = 10000,
+                    ResultHistoryCapacity = 10000,
+                    RequestDedupCapacity = 4096,
+                    RequestDedupRetentionTicks = 36000
+                },
+                Launcher = new LauncherConfig
+                {
+                    InterceptorDefinitionId = null,
+                    InitialInventory = 3,
+                    MaximumInventory = 10,
+                    AutoRefillEnabled = false,
+                    RefillAmount = 1,
+                    RefillDelayTicks = 0,
+                    ProfileByInstanceKey = new List<LauncherProfileConfig>()
+                },
+                Mission = new MissionConfig
+                {
+                    TimeoutTicks = 300,
+                    CancelIfTrackStalesBeforeLaunch = true
+                },
+                GameRule = new GameRuleConfig
+                {
+                    BaseSuccessProbability = 0.5,
+                    ConfidenceWeight = 0.25,
+                    ScenarioAdjustment = 0.0,
+                    ScenarioOverrideEnabled = true
                 }
             };
         }
